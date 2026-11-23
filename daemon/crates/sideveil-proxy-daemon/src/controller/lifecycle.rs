@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs::File;
-use std::io::Read as _;
+use std::io::{self, Read as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,7 +11,7 @@ use std::time::Duration;
 use proxy_core::DEFAULT_CONTROLLER_PORT;
 use proxy_core::config_gen::{RuntimeConfigOptions, synthesize_mihomo_config};
 use proxy_core::state::{load_subscription_yaml, write_atomic};
-use proxy_core::types::{ProxyMode, RoutingMode};
+use proxy_core::types::RoutingMode;
 use tokio::sync::MutexGuard;
 
 use super::ProxyController;
@@ -24,43 +24,46 @@ use crate::routing::{
 };
 
 impl ProxyController {
+    /// Spawns a fresh Mihomo process, waits for External Controller readiness, replays saved node
+    /// selections, and activates TUN policy routing with automatic canary rollback.
     pub(super) async fn start_core_locked(
         self: &Arc<Self>,
         life: &MutexGuard<'_, ()>,
     ) -> ControllerResult<()> {
-        if !self.mihomo_bin.is_file() {
+        if !self.is_core_available().await {
             return Err(ControllerError::CoreBinaryMissing(self.mihomo_bin.clone()));
         }
         self.stop_core_locked(life).await;
 
         let (sub_id, proxy_mode, routing_mode, mixed_port, proc_gen) = {
-            let mut guard = self.inner.lock().await;
-            let id = guard
+            let mut g = self.inner.lock().await;
+            let id = g
                 .state
                 .active_subscription_id
                 .clone()
                 .ok_or(ControllerError::NoActiveSubscription)?;
-            guard.next_generation = guard.next_generation.wrapping_add(1);
-            let proc_gen = guard.next_generation;
+            g.next_generation = g.next_generation.wrapping_add(1);
             (
                 id,
-                guard.state.proxy_mode,
-                guard.state.routing_mode,
-                guard.state.mixed_port,
-                proc_gen,
+                g.state.proxy_mode,
+                g.state.routing_mode,
+                g.state.mixed_port,
+                g.next_generation,
             )
         };
 
         let secret = generate_ephemeral_secret()?;
         let controller_addr = format!("127.0.0.1:{DEFAULT_CONTROLLER_PORT}");
-        let runtime_cfg_path = self.write_runtime_config(
-            &sub_id,
+        let cfg_opts = RuntimeConfigOptions {
+            mixed_port,
+            controller_addr: controller_addr.clone(),
+            controller_secret: secret.clone(),
             proxy_mode,
             routing_mode,
-            mixed_port,
-            &controller_addr,
-            &secret,
-        )?;
+            tun_device: TUN_DEVICE.to_owned(),
+            routing_mark: MIHOMO_BYPASS_MARK,
+        };
+        let runtime_cfg_path = self.write_runtime_config(sub_id, cfg_opts).await?;
 
         let work_dir = self.data_dir.join("runtime");
         let ctrl_weak = Arc::downgrade(self);
@@ -96,82 +99,88 @@ impl ProxyController {
         let (fallback_active, last_error) =
             activate_tun_or_fallback(routing_mode, mixed_port).await;
 
+        let core_available = self.is_core_available().await;
         let status = {
-            let mut guard = self.inner.lock().await;
-            guard.proc = Some(managed);
-            guard.proc_generation = Some(proc_gen);
-            guard.api = Some(api);
-            guard.controller_secret = Some(secret);
-            guard.core_version = Some(core_version);
-            guard.fallback_active = fallback_active;
-            guard.last_error = last_error;
-            self.build_status(&guard)
+            let mut g = self.inner.lock().await;
+            g.proc = Some(managed);
+            g.proc_generation = Some(proc_gen);
+            g.api = Some(api);
+            g.controller_secret = Some(secret);
+            g.core_version = Some(core_version);
+            g.fallback_active = fallback_active;
+            g.last_error = last_error;
+            g.snapshot_status(core_available)
         };
         self.emit_status(&status);
         self.emit_current_groups().await;
         Ok(())
     }
 
+    /// Handles unexpected Mihomo process termination, verifying `generation` to ignore stale exits
+    /// and rolling back TUN routing immediately so device connectivity is never stranded.
     pub(super) async fn on_unexpected_exit(self: &Arc<Self>, generation: u64, reason: String) {
         let _life = self.lifecycle_lock.lock().await;
         let is_current = {
-            let guard = self.inner.lock().await;
-            guard.proc.is_some() && guard.proc_generation == Some(generation)
+            let g = self.inner.lock().await;
+            g.proc.is_some() && g.proc_generation == Some(generation)
         };
         if !is_current {
             return;
         }
 
         rollback_tun_routing().await;
+        let core_available = self.is_core_available().await;
         let status = {
-            let mut guard = self.inner.lock().await;
-            if guard.proc_generation != Some(generation) {
+            let mut g = self.inner.lock().await;
+            if g.proc_generation != Some(generation) {
                 return;
             }
-            guard.proc = None;
-            guard.proc_generation = None;
-            guard.api = None;
-            guard.controller_secret = None;
-            guard.last_error = Some(reason);
-            guard.fallback_active = true;
-            self.build_status(&guard)
+            g.proc = None;
+            g.proc_generation = None;
+            g.api = None;
+            g.controller_secret = None;
+            g.last_error = Some(reason);
+            g.fallback_active = true;
+            g.snapshot_status(core_available)
         };
         self.emit_status(&status);
         self.emit_current_groups().await;
     }
 
+    /// Synthesizes a fresh `runtime/config.yaml` and hot-reloads the running Mihomo instance.
     pub(super) async fn reload_active_config_locked(
         &self,
         _life: &MutexGuard<'_, ()>,
     ) -> ControllerResult<()> {
         let (sub_id, proxy_mode, routing_mode, mixed_port, api, secret) = {
-            let guard = self.inner.lock().await;
-            let id = guard
+            let g = self.inner.lock().await;
+            let id = g
                 .state
                 .active_subscription_id
                 .clone()
                 .ok_or(ControllerError::NoActiveSubscription)?;
             (
                 id,
-                guard.state.proxy_mode,
-                guard.state.routing_mode,
-                guard.state.mixed_port,
-                guard.api.clone(),
-                guard.controller_secret.clone(),
+                g.state.proxy_mode,
+                g.state.routing_mode,
+                g.state.mixed_port,
+                g.api.clone(),
+                g.controller_secret.clone(),
             )
         };
         let (Some(client), Some(active_secret)) = (api, secret) else {
             return Ok(());
         };
-        let controller_addr = format!("127.0.0.1:{DEFAULT_CONTROLLER_PORT}");
-        let path = self.write_runtime_config(
-            &sub_id,
+        let cfg_opts = RuntimeConfigOptions {
+            mixed_port,
+            controller_addr: format!("127.0.0.1:{DEFAULT_CONTROLLER_PORT}"),
+            controller_secret: active_secret,
             proxy_mode,
             routing_mode,
-            mixed_port,
-            &controller_addr,
-            &active_secret,
-        )?;
+            tun_device: TUN_DEVICE.to_owned(),
+            routing_mark: MIHOMO_BYPASS_MARK,
+        };
+        let path = self.write_runtime_config(sub_id, cfg_opts).await?;
         client.reload_config(&path.to_string_lossy()).await?;
         let saved_selections = self.inner.lock().await.state.selected_nodes.clone();
         replay_selected_nodes(&client, &saved_selections).await;
@@ -179,46 +188,36 @@ impl ProxyController {
         Ok(())
     }
 
-    fn write_runtime_config(
+    async fn write_runtime_config(
         &self,
-        sub_id: &str,
-        proxy_mode: ProxyMode,
-        routing_mode: RoutingMode,
-        mixed_port: u16,
-        controller_addr: &str,
-        secret: &str,
+        sub_id: String,
+        opts: RuntimeConfigOptions,
     ) -> ControllerResult<PathBuf> {
-        let raw_yaml = load_subscription_yaml(&self.data_dir, sub_id)?;
-        let rendered = synthesize_mihomo_config(
-            &raw_yaml,
-            &RuntimeConfigOptions {
-                mixed_port,
-                controller_addr: controller_addr.to_owned(),
-                controller_secret: secret.to_owned(),
-                proxy_mode,
-                routing_mode,
-                tun_device: TUN_DEVICE.to_owned(),
-                routing_mark: MIHOMO_BYPASS_MARK,
-            },
-        )?;
-        let work_dir = self.data_dir.join("runtime");
-        std::fs::create_dir_all(&work_dir)?;
-        let cfg_path = work_dir.join("config.yaml");
-        write_atomic(&cfg_path, rendered.as_bytes())?;
-        Ok(cfg_path)
+        let data_dir = self.data_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let raw_yaml = load_subscription_yaml(&data_dir, &sub_id)?;
+            let rendered = synthesize_mihomo_config(&raw_yaml, &opts)?;
+            let work_dir = data_dir.join("runtime");
+            std::fs::create_dir_all(&work_dir)?;
+            let cfg_path = work_dir.join("config.yaml");
+            write_atomic(&cfg_path, rendered.as_bytes())?;
+            Ok(cfg_path)
+        })
+        .await
+        .map_err(|err| ControllerError::Io(io::Error::other(err.to_string())))?
     }
 
+    /// Rolls back TUN policy routing and stops the running Mihomo child process, if any.
     pub(super) async fn stop_core_locked(&self, _life: &MutexGuard<'_, ()>) {
         rollback_tun_routing().await;
         let proc = {
-            let mut guard = self.inner.lock().await;
-            guard.api = None;
-            guard.controller_secret = None;
-            guard.proc_generation = None;
-            guard.proc.take()
+            let mut g = self.inner.lock().await;
+            g.api = None;
+            g.controller_secret = None;
+            g.proc_generation = None;
+            g.proc.take()
         };
         if let Some(managed) = proc {
-            let _pid = managed.pid();
             managed.stop().await;
         }
     }
@@ -265,7 +264,8 @@ async fn wait_for_mihomo_ready(api: &MihomoApiClient, timeout: Duration) -> Opti
     }
 }
 
-fn generate_ephemeral_secret() -> ControllerResult<String> {
+/// Generates a 192-bit OS CSPRNG hex bearer token (`sv-<48_hex>`) from `/dev/urandom`.
+pub(super) fn generate_ephemeral_secret() -> ControllerResult<String> {
     let mut bytes = [0u8; 24];
     File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut bytes))
@@ -276,35 +276,4 @@ fn generate_ephemeral_secret() -> ControllerResult<String> {
         let _ = write!(out, "{byte:02x}");
     }
     Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ephemeral_secret_reads_csprng_and_produces_unique_hex() {
-        let s1 = generate_ephemeral_secret().expect("secret 1");
-        let s2 = generate_ephemeral_secret().expect("secret 2");
-        assert!(s1.starts_with("sv-"));
-        assert_eq!(s1.len(), 3 + 48);
-        assert!(s1[3..].bytes().all(|b| b.is_ascii_hexdigit()));
-        assert_ne!(s1, s2);
-    }
-
-    #[tokio::test]
-    async fn stale_unexpected_exit_generation_is_strict_noop() {
-        let dir = std::env::temp_dir().join(format!(
-            "sideveil-proxy-lifecycle-gen-test-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        let ctrl = Arc::new(ProxyController::new(dir.clone(), dir.join("no-mihomo")));
-        ctrl.on_unexpected_exit(42, "stale crash".to_owned()).await;
-        let status = ctrl.get_status().await;
-        assert!(!status.fallback_active);
-        assert!(status.last_error.is_none());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

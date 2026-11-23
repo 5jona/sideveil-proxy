@@ -1,10 +1,15 @@
 //! Static ClashMeta (Mihomo) strategy group & node extraction for offline preview
 //! and subscription-order preservation.
 
+mod protocol;
+#[cfg(test)]
+mod tests;
+
 use std::collections::{BTreeMap, HashMap};
 
 use serde_yaml_ng::{Mapping, Value};
 
+use self::protocol::{canonical_group_type, canonical_protocol, resolve_member_protocol};
 use crate::subscription::SubscriptionError;
 use crate::types::{ProxyGroupView, ProxyNodeView};
 
@@ -34,7 +39,7 @@ pub fn extract_group_order(raw_yaml: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Parses static `ProxyGroupView` entries directly from a local ClashMeta subscription YAML
+/// Parses static [`ProxyGroupView`] entries directly from a local ClashMeta subscription YAML
 /// so the WebUI can display groups and nodes before Mihomo is started.
 pub fn parse_static_groups(
     raw_yaml: &str,
@@ -233,109 +238,4 @@ fn collect_group_members(map: &Mapping, all_proxies: &[String]) -> Vec<String> {
         }
     }
     members
-}
-
-fn resolve_member_protocol(
-    member: &str,
-    protocol_map: &HashMap<String, String>,
-    group_types: &HashMap<String, String>,
-) -> String {
-    if let Some(proto) = protocol_map.get(member) {
-        return proto.clone();
-    }
-    if let Some(gtype) = group_types.get(member) {
-        return gtype.clone();
-    }
-    match member.to_ascii_uppercase().as_str() {
-        "DIRECT" => "Direct".to_owned(),
-        "REJECT" | "REJECT-DROP" => "Reject".to_owned(),
-        "PASS" => "Pass".to_owned(),
-        _ => "Unknown".to_owned(),
-    }
-}
-
-fn canonical_group_type(raw: &str) -> String {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "select" | "selector" => "Selector".to_owned(),
-        "url-test" | "urltest" => "URLTest".to_owned(),
-        "fallback" => "Fallback".to_owned(),
-        "load-balance" | "loadbalance" => "LoadBalance".to_owned(),
-        "relay" => "Relay".to_owned(),
-        other => other.to_owned(),
-    }
-}
-
-fn canonical_protocol(raw: &str) -> String {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "ss" | "shadowsocks" => "Shadowsocks".to_owned(),
-        "ssr" | "shadowsocksr" => "ShadowsocksR".to_owned(),
-        "vless" => "VLESS".to_owned(),
-        "vmess" => "VMess".to_owned(),
-        "trojan" => "Trojan".to_owned(),
-        "hysteria" => "Hysteria".to_owned(),
-        "hysteria2" | "hy2" => "Hysteria2".to_owned(),
-        "tuic" => "TUIC".to_owned(),
-        "anytls" => "AnyTLS".to_owned(),
-        "mieru" => "Mieru".to_owned(),
-        "wireguard" => "WireGuard".to_owned(),
-        "snell" => "Snell".to_owned(),
-        "socks5" => "Socks5".to_owned(),
-        "http" => "HTTP".to_owned(),
-        "ssh" => "SSH".to_owned(),
-        "direct" => "Direct".to_owned(),
-        "reject" => "Reject".to_owned(),
-        other => other.to_owned(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const SAMPLE_YAML: &str = r#"
-proxies:
-  - { name: "新加坡-固定IP-mieru-4", type: mieru, server: sg1.example.invalid, port: 443 }
-  - { name: "新加坡-固定IP-anyt-1", type: anytls, server: sg2.example.invalid, port: 443 }
-  - { name: "日本-HY2-1", type: hysteria2, server: jp1.example.invalid, port: 8443 }
-proxy-groups:
-  - { name: "主力分组", type: select, proxies: ["自动选择", "新加坡-固定IP-mieru-4", "新加坡-固定IP-anyt-1", DIRECT] }
-  - { name: "自动选择", type: url-test, include-all-proxies: true }
-  - { name: "故障转移", type: fallback, proxies: ["新加坡-固定IP-mieru-4", "日本-HY2-1"] }
-"#;
-
-    #[test]
-    fn parse_static_groups_preserves_order_protocols_and_saved_selection() {
-        let mut saved = BTreeMap::new();
-        saved.insert("主力分组".to_owned(), "新加坡-固定IP-anyt-1".to_owned());
-
-        let groups = parse_static_groups(SAMPLE_YAML, &saved).expect("static groups");
-        assert_eq!(groups.len(), 3);
-        assert_eq!(groups[0].name, "主力分组");
-        assert_eq!(groups[0].group_type, "Selector");
-        assert!(groups[0].selectable);
-        assert_eq!(groups[0].selected, "新加坡-固定IP-anyt-1");
-        assert_eq!(groups[0].nodes[0].protocol, "URLTest");
-        assert_eq!(groups[0].nodes[1].protocol, "Mieru");
-        assert_eq!(groups[0].nodes[2].protocol, "AnyTLS");
-        assert_eq!(groups[0].nodes[3].protocol, "Direct");
-
-        assert_eq!(groups[1].name, "自动选择");
-        assert_eq!(groups[1].group_type, "URLTest");
-        assert!(!groups[1].selectable);
-        assert_eq!(groups[1].nodes.len(), 3);
-        assert_eq!(groups[1].nodes[2].protocol, "Hysteria2");
-
-        assert_eq!(groups[2].name, "故障转移");
-        assert_eq!(groups[2].group_type, "Fallback");
-        assert!(!groups[2].selectable);
-
-        assert_eq!(
-            extract_group_order(SAMPLE_YAML),
-            vec![
-                "主力分组".to_owned(),
-                "自动选择".to_owned(),
-                "故障转移".to_owned()
-            ]
-        );
-    }
 }
