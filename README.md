@@ -84,7 +84,7 @@ sideveil-plugin-sdk = { path = "../../sideveil/hub/crates/sideveil-plugin-sdk" }
 sideveil-protocol = { path = "../../sideveil/hub/crates/sideveil-protocol" }
 ```
 
-Similarly, set `POCHITA_KIT_ROOT` when developing against a local `pochita-webui-kit` checkout.
+Similarly, set `POCHITA_KIT_ROOT` when developing against a local `gojona-kit` checkout.
 
 ## Installation & Deployment
 
