@@ -1,6 +1,7 @@
 # SideVeil Proxy (`sideveil.proxy`) — Agent Guidelines
 
 Subsystem-specific rules live in `daemon/AGENTS.md` and `webui/AGENTS.md`.
+See `ARCHITECTURE.md` for the full system navigation map, process topology, dual-stack TUN routing matrix, and wire protocol reference.
 
 ## Architecture Overview
 - **Standalone KernelSU Module**: `sideveil-proxy` is a standalone KernelSU module and SideVeil plugin (`sideveil.proxy`).
