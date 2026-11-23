@@ -1,6 +1,7 @@
 //! Central controller orchestrating subscription state, Mihomo supervision,
 //! TUN routing with fail-safe rollback, scheduled refresh, and JSON-RPC 2.0 dispatch.
 
+mod error;
 mod lifecycle;
 mod nodes;
 mod subscriptions;
@@ -20,13 +21,10 @@ use proxy_core::types::{ProxyGroupView, ProxyStatusResponse};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast, watch};
 
+use self::error::{ControllerError, ControllerResult};
 use crate::hub_client::{HostEventEnvelope, RpcRequest, RpcResponse};
 use crate::mihomo_api::MihomoApiClient;
 use crate::mihomo_proc::ManagedMihomo;
-
-pub(super) const ERR_INVALID_PARAMS: i32 = -32602;
-const ERR_METHOD_NOT_FOUND: i32 = -32601;
-pub(super) const ERR_INTERNAL: i32 = -32000;
 
 #[derive(Debug)]
 pub(super) struct RuntimeSlot {
@@ -94,7 +92,7 @@ impl ProxyController {
         };
         if should_start && let Err(err) = self.start_core_locked(&life).await {
             let mut guard = self.inner.lock().await;
-            guard.last_error = Some(err);
+            guard.last_error = Some(err.to_string());
         }
     }
 
@@ -123,7 +121,7 @@ impl ProxyController {
     pub async fn handle_rpc(self: &Arc<Self>, req: RpcRequest) -> RpcResponse {
         let id = req.id;
         let params = req.params.unwrap_or(Value::Null);
-        let outcome: Result<Value, (i32, String)> = match req.method.as_str() {
+        let outcome: ControllerResult<Value> = match req.method.as_str() {
             methods::PROXY_GET_STATUS => Ok(self.status_json().await),
             methods::PROXY_SET_ENABLED => self.rpc_set_enabled(params).await,
             methods::PROXY_SET_MODE => self.rpc_set_mode(params).await,
@@ -139,11 +137,11 @@ impl ProxyController {
             methods::NODES_SELECT => self.rpc_select_node(params).await,
             methods::NODES_TEST_DELAY => self.rpc_test_delay(params).await,
             methods::NODES_TEST_GROUP_DELAY => self.rpc_test_group_delay(params).await,
-            other => Err((ERR_METHOD_NOT_FOUND, format!("unknown method: {other}"))),
+            other => Err(ControllerError::MethodNotFound(other.to_owned())),
         };
         match outcome {
             Ok(val) => RpcResponse::ok(id, val),
-            Err((code, msg)) => RpcResponse::err(id, code, msg),
+            Err(err) => RpcResponse::err(id, err.rpc_code(), err.to_string()),
         }
     }
 
@@ -164,27 +162,26 @@ impl ProxyController {
         to_value(&status)
     }
 
-    async fn rpc_set_enabled(self: &Arc<Self>, params: Value) -> Result<Value, (i32, String)> {
+    async fn rpc_set_enabled(self: &Arc<Self>, params: Value) -> ControllerResult<Value> {
         let p: SetEnabledParams = parse_params(params)?;
         let life = self.lifecycle_lock.lock().await;
         if p.enabled {
             {
                 let mut guard = self.inner.lock().await;
                 guard.state.enabled = true;
-                save_state(&self.data_dir, &guard.state)
-                    .map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+                save_state(&self.data_dir, &guard.state)?;
             }
             if let Err(err) = self.start_core_locked(&life).await {
                 let status = {
                     let mut guard = self.inner.lock().await;
                     guard.state.enabled = false;
-                    guard.last_error = Some(err.clone());
+                    guard.last_error = Some(err.to_string());
                     self.persist_state_logged(&guard.state, "setEnabled failure rollback");
                     self.build_status(&guard)
                 };
                 drop(life);
                 self.emit_status(&status);
-                return Err((ERR_INTERNAL, err));
+                return Err(err);
             }
             let status = self.get_status().await;
             drop(life);
@@ -207,40 +204,35 @@ impl ProxyController {
         }
     }
 
-    async fn rpc_set_mode(self: &Arc<Self>, params: Value) -> Result<Value, (i32, String)> {
+    async fn rpc_set_mode(self: &Arc<Self>, params: Value) -> ControllerResult<Value> {
         let p: SetModeParams = parse_params(params)?;
         let api = {
             let mut guard = self.inner.lock().await;
             guard.state.proxy_mode = p.mode;
-            save_state(&self.data_dir, &guard.state).map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+            save_state(&self.data_dir, &guard.state)?;
             guard.api.clone()
         };
         if let Some(client) = api {
-            client
-                .set_mode(p.mode)
-                .await
-                .map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+            client.set_mode(p.mode).await?;
         }
         let status = self.get_status().await;
         self.emit_status(&status);
         Ok(to_value(&status))
     }
 
-    async fn rpc_set_routing_mode(self: &Arc<Self>, params: Value) -> Result<Value, (i32, String)> {
+    async fn rpc_set_routing_mode(self: &Arc<Self>, params: Value) -> ControllerResult<Value> {
         let p: SetRoutingModeParams = parse_params(params)?;
         let life = self.lifecycle_lock.lock().await;
         let was_running = {
             let mut guard = self.inner.lock().await;
             guard.state.routing_mode = p.routing_mode;
             guard.fallback_active = false;
-            save_state(&self.data_dir, &guard.state).map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+            save_state(&self.data_dir, &guard.state)?;
             guard.proc.is_some()
         };
         if was_running {
             self.stop_core_locked(&life).await;
-            if let Err(err) = self.start_core_locked(&life).await {
-                return Err((ERR_INTERNAL, err));
-            }
+            self.start_core_locked(&life).await?;
         }
         let status = self.get_status().await;
         drop(life);
@@ -248,11 +240,11 @@ impl ProxyController {
         Ok(to_value(&status))
     }
 
-    async fn rpc_set_auto_update(&self, params: Value) -> Result<Value, (i32, String)> {
+    async fn rpc_set_auto_update(&self, params: Value) -> ControllerResult<Value> {
         let p: SetAutoUpdateParams = parse_params(params)?;
         let mut guard = self.inner.lock().await;
         guard.state.auto_update_hours = p.hours;
-        save_state(&self.data_dir, &guard.state).map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+        save_state(&self.data_dir, &guard.state)?;
         let status = self.build_status(&guard);
         drop(guard);
         self.emit_status(&status);
@@ -309,10 +301,9 @@ impl ProxyController {
     }
 }
 
-pub(super) fn parse_params<T: serde::de::DeserializeOwned>(
-    params: Value,
-) -> Result<T, (i32, String)> {
-    serde_json::from_value(params).map_err(|e| (ERR_INVALID_PARAMS, format!("invalid params: {e}")))
+fn parse_params<T: serde::de::DeserializeOwned>(params: Value) -> ControllerResult<T> {
+    serde_json::from_value(params)
+        .map_err(|e| ControllerError::InvalidParams(format!("invalid params: {e}")))
 }
 
 pub(super) fn to_value<T: serde::Serialize>(value: &T) -> Value {

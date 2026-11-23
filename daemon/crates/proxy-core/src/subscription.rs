@@ -5,26 +5,36 @@ use serde_yaml_ng::{Mapping, Value};
 
 use crate::types::SubscriptionUserInfo;
 
+/// Errors raised while validating subscription URLs or parsing ClashMeta YAML payloads.
 #[derive(Debug, thiserror::Error)]
 pub enum SubscriptionError {
+    /// Raw YAML text failed syntax deserialization.
     #[error("failed to parse subscription YAML: {0}")]
     Yaml(#[from] serde_yaml_ng::Error),
 
+    /// Top-level YAML document was not a key-value mapping.
     #[error("subscription YAML top-level value must be a mapping")]
     TopLevelNotMapping,
 
+    /// Subscription defined neither a non-empty `proxies` list nor `proxy-providers`.
     #[error("subscription contains neither non-empty 'proxies' nor 'proxy-providers'")]
     NoProxies,
 
+    /// Subscription or delay-probe URL failed scheme/host safety checks.
     #[error("invalid subscription URL: {0}")]
     InvalidUrl(String),
 }
 
+/// Extracted proxy and strategy-group metadata from a validated ClashMeta subscription.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedSubscription {
+    /// Count of named entries under `proxies`.
     pub node_count: usize,
+    /// Count of named entries under `proxy-groups`.
     pub group_count: usize,
+    /// Ordered list of proxy node names.
     pub proxy_names: Vec<String>,
+    /// Ordered list of proxy group names.
     pub group_names: Vec<String>,
 }
 

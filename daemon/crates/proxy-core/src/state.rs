@@ -15,18 +15,23 @@ const STATE_FILE_NAME: &str = "state.json";
 const SUBSCRIPTIONS_DIR_NAME: &str = "subscriptions";
 const MS_PER_HOUR: u64 = 3_600_000;
 
+/// Errors returned by atomic state and subscription file persistence helpers.
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
+    /// Underlying filesystem read, write, sync, or rename error.
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
 
+    /// Persisted state JSON encoding or decoding failed.
     #[error("JSON serialization error: {0}")]
     Json(#[from] serde_json::Error),
 
+    /// Subscription identifier failed ASCII `[a-z0-9_-]` path-safety validation.
     #[error("invalid subscription id '{0}': only ASCII [a-z0-9_-] is allowed")]
     InvalidSubscriptionId(String),
 }
 
+/// On-disk subscription record (including the unredacted remote URL, never sent to the UI).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredSubscription {
@@ -41,6 +46,7 @@ pub struct StoredSubscription {
 }
 
 impl StoredSubscription {
+    /// Converts this persisted record into a UI-safe [`SubscriptionSummary`] with redacted URL.
     pub fn to_summary(&self) -> SubscriptionSummary {
         SubscriptionSummary {
             id: self.id.clone(),
@@ -56,6 +62,7 @@ impl StoredSubscription {
     }
 }
 
+/// Durable daemon configuration, subscription registry, and saved node selections.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PersistedState {

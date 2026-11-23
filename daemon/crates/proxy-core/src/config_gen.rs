@@ -8,23 +8,34 @@ use serde_yaml_ng::{Mapping, Value};
 use crate::subscription::{SubscriptionError, parse_clash_yaml};
 use crate::types::{ProxyMode, RoutingMode};
 
+/// Errors returned while synthesizing a hardened Mihomo runtime configuration.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigGenError {
+    /// Input subscription YAML failed validation.
     #[error("subscription validation failed: {0}")]
     Subscription(#[from] SubscriptionError),
 
+    /// YAML serialization or deserialization failed.
     #[error("YAML processing failed: {0}")]
     Yaml(#[from] serde_yaml_ng::Error),
 }
 
+/// Runtime parameters injected into a synthesized Mihomo configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeConfigOptions {
+    /// Local loopback HTTP/SOCKS5 mixed listener port.
     pub mixed_port: u16,
+    /// Loopback External Controller bind address (e.g. `127.0.0.1:19090`).
     pub controller_addr: String,
+    /// Ephemeral bearer secret protecting the External Controller API.
     pub controller_secret: String,
+    /// Active ClashMeta traffic routing mode (`rule`, `global`, or `direct`).
     pub proxy_mode: ProxyMode,
+    /// Android traffic capture mode (`tun` or `local`).
     pub routing_mode: RoutingMode,
+    /// Name of the Android TUN network interface (e.g. `sideveil0`).
     pub tun_device: String,
+    /// Linux fwmark applied to Mihomo outbound sockets to bypass TUN policy routing.
     pub routing_mark: u32,
 }
 
