@@ -25,7 +25,7 @@ export const NodeRowCard = memo(function NodeRowCard({
   onSelectNode,
   onTestNodeDelay,
 }: NodeRowCardProps) {
-  const isTimeout = !node.alive || (node.delayMs !== null && node.delayMs <= 0);
+  const isTimeout = !node.alive || (node.delayMs != null && node.delayMs <= 0);
   const tone = !live || isTesting ? 'neutral' : isTimeout ? 'danger' : delayTone(node.delayMs);
   const delayText = !live
     ? '待启动'
@@ -33,7 +33,7 @@ export const NodeRowCard = memo(function NodeRowCard({
       ? '测速中'
       : isTimeout
         ? '超时'
-        : node.delayMs !== null
+        : node.delayMs != null
           ? `${node.delayMs} ms`
           : '未测速';
 

@@ -1,0 +1,8 @@
+{
+  "$def": "NodesListResponse",
+  "invalid": true,
+  "data": {
+    "live": true,
+    "updatedAtMs": 1700003605000
+  }
+}

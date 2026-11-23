@@ -1,0 +1,15 @@
+{
+  "groups": [
+    {
+      "name": "PROXY",
+      "groupType": "Selector",
+      "selected": "Node-Alpha-01",
+      "selectable": true,
+      "nodes": [
+        { "name": "Node-Alpha-01", "protocol": "VLESS", "alive": true }
+      ]
+    }
+  ],
+  "live": false,
+  "updatedAtMs": 1700003610000
+}

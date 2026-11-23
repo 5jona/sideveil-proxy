@@ -1,0 +1,7 @@
+{
+  "group": "PROXY",
+  "delays": {
+    "Node-Alpha-01": 42,
+    "Node-Beta-02": null
+  }
+}

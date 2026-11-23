@@ -1,0 +1,9 @@
+{
+  "running": false,
+  "coreAvailable": false,
+  "proxyMode": "rule",
+  "routingMode": "tun",
+  "fallbackActive": false,
+  "mixedPort": 7890,
+  "autoUpdateHours": 24
+}

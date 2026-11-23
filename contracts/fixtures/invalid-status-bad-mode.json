@@ -1,0 +1,13 @@
+{
+  "$def": "ProxyStatusResponse",
+  "invalid": true,
+  "data": {
+    "running": true,
+    "coreAvailable": true,
+    "proxyMode": "invalid-mode",
+    "routingMode": "tun",
+    "fallbackActive": false,
+    "mixedPort": 7890,
+    "autoUpdateHours": 24
+  }
+}

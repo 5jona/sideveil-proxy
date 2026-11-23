@@ -1,0 +1,28 @@
+{
+  "subscriptions": [
+    {
+      "id": "sub-1700000000-0",
+      "name": "Example Remote",
+      "displayUrl": "https://sub.example.invalid",
+      "hasRemoteUrl": true,
+      "nodeCount": 4,
+      "groupCount": 2,
+      "updatedAtMs": 1700000000000,
+      "userInfo": {
+        "uploadBytes": 1073741824,
+        "downloadBytes": 5368709120,
+        "totalBytes": 107374182400,
+        "expireEpochSecs": 1893456000
+      }
+    },
+    {
+      "id": "sub-1700000001-1",
+      "name": "Offline YAML",
+      "hasRemoteUrl": false,
+      "nodeCount": 2,
+      "groupCount": 1,
+      "updatedAtMs": 1700000001000
+    }
+  ],
+  "activeId": "sub-1700000000-0"
+}

@@ -1,0 +1,11 @@
+{
+  "running": true,
+  "coreAvailable": true,
+  "coreVersion": "mihomo-1.19.3 (android-arm64)",
+  "proxyMode": "rule",
+  "routingMode": "tun",
+  "activeSubscriptionId": "sub-1700000000-0",
+  "fallbackActive": false,
+  "mixedPort": 7890,
+  "autoUpdateHours": 24
+}

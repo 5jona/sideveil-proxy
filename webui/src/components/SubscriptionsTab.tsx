@@ -86,8 +86,7 @@ export function SubscriptionsTab({
     try {
       await onImportSubscription({
         name: trimmedName,
-        url: importMode === 'url' ? trimmedUrl : null,
-        rawYaml: importMode === 'yaml' ? trimmedYaml : null,
+        ...(importMode === 'url' ? { url: trimmedUrl } : { rawYaml: trimmedYaml }),
       });
       setName('');
       setUrl('');

@@ -1,0 +1,26 @@
+{
+  "groups": [
+    {
+      "name": "PROXY",
+      "groupType": "Selector",
+      "selected": "Node-Alpha-01",
+      "selectable": true,
+      "nodes": [
+        { "name": "AUTO", "protocol": "URLTest", "delayMs": 42, "alive": true },
+        { "name": "Node-Alpha-01", "protocol": "VLESS", "delayMs": 42, "alive": true },
+        { "name": "Node-Beta-02", "protocol": "Hysteria2", "alive": false }
+      ]
+    },
+    {
+      "name": "AUTO",
+      "groupType": "URLTest",
+      "selected": "Node-Alpha-01",
+      "selectable": false,
+      "nodes": [
+        { "name": "Node-Alpha-01", "protocol": "VLESS", "delayMs": 42, "alive": true }
+      ]
+    }
+  ],
+  "live": true,
+  "updatedAtMs": 1700003605000
+}

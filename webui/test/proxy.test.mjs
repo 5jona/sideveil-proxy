@@ -61,7 +61,7 @@ test('createMockProxyHandlers end-to-end RPC workflow', () => {
     id: importRes.subscription.id,
   });
   assert.equal(refreshRes.subscription.id, importRes.subscription.id);
-  assert.equal(refreshRes.subscription.lastError, null);
+  assert.equal(refreshRes.subscription.lastError ?? null, null);
 
   // Select and delete subscriptions
   const selectSubRes = onMockPluginInvoke(RPC_METHODS.SUBSCRIPTION_SELECT, {
@@ -141,7 +141,7 @@ test('mockProxyBridge offline preview, offline pre-selection, and no-subscriptio
   assert.ok(offlineNodes.groups.length >= 3);
   for (const group of offlineNodes.groups) {
     for (const node of group.nodes) {
-      assert.equal(node.delayMs, null);
+      assert.equal(node.delayMs ?? null, null);
     }
   }
 
@@ -172,7 +172,7 @@ test('mockProxyBridge offline preview, offline pre-selection, and no-subscriptio
     onMockPluginInvoke(RPC_METHODS.SUBSCRIPTION_DELETE, { id: sub.id });
   }
   const emptyStatus = onMockPluginInvoke(RPC_METHODS.PROXY_GET_STATUS);
-  assert.equal(emptyStatus.activeSubscriptionId, null);
+  assert.equal(emptyStatus.activeSubscriptionId ?? null, null);
   assert.equal(emptyStatus.running, false);
 
   const emptyNodes = onMockPluginInvoke(RPC_METHODS.NODES_LIST);
@@ -246,7 +246,7 @@ test('nodeState pure helpers: protocol badges, in-place patches, delay sorting, 
     '节点 C': 0,
   });
   assert.deepEqual(
-    afterGroupDelay[0].nodes.map((n) => [n.name, n.delayMs, n.alive]),
+    afterGroupDelay[0].nodes.map((n) => [n.name, n.delayMs ?? null, n.alive]),
     [
       ['节点 A', 120, true],
       ['节点 B', null, false],

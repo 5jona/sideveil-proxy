@@ -1,9 +1,9 @@
-import { type PluginBackendState, useHaptics, usePluginEvent } from '@pochita/sideveil-sdk';
+import { type PluginBackendState, useHaptics } from '@pochita/sideveil-sdk';
 import { useToast } from '@pochita/ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatProxyError } from './nodeState.ts';
 import {
-  type NodesListResponse,
+  PROXY_DEFAULTS,
   PROXY_EVENTS,
   type ProxyMode,
   type ProxyStatusResponse,
@@ -13,19 +13,16 @@ import {
   type SubscriptionSummary,
 } from './types.ts';
 import { useProxyNodeActions } from './useProxyNodeActions.ts';
-import { useProxyRpc } from './useProxyRpc.ts';
+import { useProxyRpc, useTypedProxyEvent } from './useProxyRpc.ts';
 
 const INITIAL_STATUS: ProxyStatusResponse = {
   running: false,
   coreAvailable: false,
-  coreVersion: null,
   proxyMode: 'rule',
   routingMode: 'tun',
-  activeSubscriptionId: null,
-  lastError: null,
   fallbackActive: false,
-  mixedPort: 7890,
-  autoUpdateHours: 24,
+  mixedPort: PROXY_DEFAULTS.DEFAULT_MIXED_PORT,
+  autoUpdateHours: PROXY_DEFAULTS.DEFAULT_AUTO_UPDATE_HOURS,
 };
 
 interface StatusMutationOptions {
@@ -92,7 +89,7 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
     void refreshAll(true);
   }, [backendState, isNativeHost, refreshAll]);
 
-  usePluginEvent<ProxyStatusResponse>(PROXY_EVENTS.STATUS_CHANGED, (payload) => {
+  useTypedProxyEvent(PROXY_EVENTS.STATUS_CHANGED, (payload) => {
     if (payload && typeof payload === 'object') {
       statusRef.current = payload;
       setStatus(payload);
@@ -100,7 +97,7 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
     }
   });
 
-  usePluginEvent<NodesListResponse>(PROXY_EVENTS.GROUPS_UPDATED, (payload) => {
+  useTypedProxyEvent(PROXY_EVENTS.GROUPS_UPDATED, (payload) => {
     nodes.applyNodesList(payload);
   });
 
@@ -146,7 +143,7 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
 
   const handleToggleEnabled = useCallback(
     (enabled: boolean) => {
-      if (enabled && statusRef.current.activeSubscriptionId === null) {
+      if (enabled && statusRef.current.activeSubscriptionId == null) {
         pushToast('请先导入并启用订阅后再启动代理', 'warning');
         return;
       }
@@ -272,7 +269,7 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
     subscriptions,
     groups: nodes.groups,
     nodesLive: nodes.nodesLive,
-    hasSubscription: status.activeSubscriptionId !== null,
+    hasSubscription: status.activeSubscriptionId != null,
     activeSubscriptionName,
     selectedGroupName: nodes.selectedGroupName,
     activeTab,

@@ -1,0 +1,11 @@
+{
+  "subscription": {
+    "id": "sub-1700000000-0",
+    "name": "Example Remote",
+    "displayUrl": "https://sub.example.invalid",
+    "hasRemoteUrl": true,
+    "nodeCount": 4,
+    "groupCount": 2,
+    "updatedAtMs": 1700003600000
+  }
+}
