@@ -8,6 +8,7 @@ mod hub_client;
 mod mihomo_api;
 mod mihomo_proc;
 mod routing;
+mod smart_toggle;
 
 use std::path::PathBuf;
 use std::sync::Arc;

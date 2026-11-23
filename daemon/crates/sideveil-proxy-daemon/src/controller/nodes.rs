@@ -49,6 +49,8 @@ impl ProxyController {
                 g.state.enabled = false;
                 g.fallback_active = false;
                 g.last_error = None;
+                g.manual_override = true;
+                g.smart_state.auto_paused = false;
             })
             .await;
         self.persist_state_logged(s, ctx).await;
@@ -77,7 +79,13 @@ impl ProxyController {
                 .stop_and_disable_locked(life, "setEnabled(false)")
                 .await);
         }
-        let s = self.mutate_state(|g| g.state.enabled = true).await;
+        let s = self
+            .mutate_state(|g| {
+                g.state.enabled = true;
+                g.manual_override = true;
+                g.smart_state.auto_paused = false;
+            })
+            .await;
         self.persist_state(s).await?;
         if let Err(err) = self.start_core_locked(&life).await {
             let msg = err.to_string();

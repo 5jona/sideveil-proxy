@@ -13,7 +13,8 @@ use sideveil_plugin_sdk::{
     CancellationToken, PluginBackendConfig, PluginBackendHandle, PluginBackendRunner,
     PluginRpcContext, PluginRpcError, PluginRpcHandler, SdkError,
 };
-use sideveil_protocol::rpc::{HostEventEnvelope, RpcRequest};
+use sideveil_protocol::rpc::{HostEventEnvelope, RpcRequest, events as hub_events};
+use sideveil_protocol::sensor::NetworkContextSnapshot;
 use tokio::sync::broadcast;
 
 use crate::controller::ProxyController;
@@ -34,6 +35,19 @@ impl PluginRpcHandler for ProxyHubHandler {
         _ctx: PluginRpcContext,
     ) -> Result<Value, PluginRpcError> {
         self.controller.dispatch_rpc(&req.method, req.params).await
+    }
+
+    async fn on_system_event(&self, event: String, payload: Value, _ctx: PluginRpcContext) {
+        if event == hub_events::NETWORK_CONTEXT_CHANGED {
+            match serde_json::from_value::<NetworkContextSnapshot>(payload) {
+                Ok(snapshot) => self.controller.on_network_context_changed(snapshot).await,
+                Err(err) => {
+                    eprintln!(
+                        "[{PLUGIN_ID}] ignoring malformed network.contextChanged payload: {err}"
+                    );
+                }
+            }
+        }
     }
 
     async fn on_connected(&self, _ctx: PluginRpcContext) {
@@ -239,6 +253,26 @@ proxy-groups:
         assert_eq!(
             err_resp.error.as_ref().map(|e| e.code),
             Some(error_codes::METHOD_NOT_FOUND)
+        );
+
+        // Broadcast network.contextChanged and confirm controller updates smart toggle state.
+        let net_evt = BackendOutboundFrame::SystemEvent {
+            event: hub_events::NETWORK_CONTEXT_CHANGED.to_owned(),
+            payload: json!({ "transport": "cellular", "validated": true }),
+        };
+        write_wire_json(&mut writer, &net_evt).await;
+        let get_settings =
+            BackendOutboundFrame::Rpc(RpcRequest::new("req-3", methods::PROXY_GET_SETTINGS, None));
+        write_wire_json(&mut writer, &get_settings).await;
+        let settings_resp: RpcResponse = read_wire_json(&mut reader).await;
+        assert_eq!(settings_resp.id, "req-3");
+        assert_eq!(
+            settings_resp
+                .result
+                .as_ref()
+                .and_then(|v| v.pointer("/smartState/environment"))
+                .and_then(Value::as_str),
+            Some("external")
         );
 
         cancel.cancel();
