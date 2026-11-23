@@ -198,8 +198,10 @@ test('nodeState pure helpers: protocol badges, in-place patches, delay sorting, 
   assert.equal(formatProtocolBadge('Selector'), '策略');
   assert.equal(formatProtocolBadge('Fallback'), '故障转移');
   assert.equal(formatProtocolBadge('load-balance'), '均衡');
+  assert.equal(formatProtocolBadge('Relay'), '链式');
   assert.equal(formatProtocolBadge('DIRECT'), '直连');
   assert.equal(formatProtocolBadge('Reject'), '拒绝');
+  assert.equal(formatProtocolBadge('Pass'), '放行');
 
   const initialGroups = [
     {

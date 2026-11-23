@@ -1,3 +1,8 @@
+/**
+ * Settings tab providing routing mode selection (`tun` / `local`), Mihomo core diagnostics,
+ * local mixed port readout, and manual emergency network rollback.
+ */
+
 import {
   Badge,
   Button,
@@ -14,6 +19,7 @@ const ROUTING_MODE_OPTIONS: readonly SegmentedControlOption<RoutingMode>[] = [
   { value: 'local', label: '纯本地代理端口' },
 ];
 
+/** Props for {@link SettingsTab}. */
 export interface SettingsTabProps {
   status: ProxyStatusResponse;
   busy?: boolean;
@@ -21,6 +27,9 @@ export interface SettingsTabProps {
   onRollbackNetwork: () => void;
 }
 
+/**
+ * Renders the proxy routing and emergency recovery settings tab.
+ */
 export function SettingsTab({
   status,
   busy = false,

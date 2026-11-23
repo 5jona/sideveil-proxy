@@ -1,3 +1,8 @@
+/**
+ * Strategy groups and proxy nodes tab supporting horizontal group chips, delay sorting,
+ * offline preview banner, and concurrent single-node or full-group latency probing.
+ */
+
 import {
   Badge,
   Button,
@@ -21,9 +26,11 @@ function formatGroupModeLabel(group: ProxyGroupView): string {
   if (normalized === 'urltest') return '自动优选';
   if (normalized === 'fallback') return '故障转移';
   if (normalized === 'loadbalance') return '负载均衡';
+  if (normalized === 'relay') return '链式代理';
   return group.selectable ? '手动选择' : group.groupType;
 }
 
+/** Props for {@link NodesTab}. */
 export interface NodesTabProps {
   groups: ProxyGroupView[];
   hasSubscription: boolean;
@@ -31,7 +38,8 @@ export interface NodesTabProps {
   live: boolean;
   busy?: boolean;
   selectedGroupName: string | null;
-  testingNode: string | null;
+  testingNode?: string | null;
+  testingNodes?: ReadonlySet<string>;
   testingGroup: string | null;
   onSelectGroup: (groupName: string) => void;
   onSelectNode: (groupName: string, nodeName: string) => void;
@@ -41,6 +49,9 @@ export interface NodesTabProps {
   onStartProxy: () => void;
 }
 
+/**
+ * Renders the strategy group selector, group summary toolbar, and node list cards.
+ */
 export function NodesTab({
   groups,
   hasSubscription,
@@ -49,6 +60,7 @@ export function NodesTab({
   busy = false,
   selectedGroupName,
   testingNode,
+  testingNodes,
   testingGroup,
   onSelectGroup,
   onSelectNode,
@@ -193,19 +205,24 @@ export function NodesTab({
       )}
 
       <ul className="flex flex-col gap-1.5" aria-label={`${activeGroup.name} 节点列表`}>
-        {displayedNodes.map((node) => (
-          <NodeRowCard
-            key={node.name}
-            groupName={activeGroup.name}
-            node={node}
-            isSelected={activeGroup.selected === node.name}
-            selectable={activeGroup.selectable}
-            live={isLive}
-            isTesting={isGroupTesting || testingNode === node.name}
-            onSelectNode={onSelectNode}
-            onTestNodeDelay={onTestNodeDelay}
-          />
-        ))}
+        {displayedNodes.map((node) => {
+          const nodeTesting =
+            isGroupTesting ||
+            (testingNodes ? testingNodes.has(node.name) : testingNode === node.name);
+          return (
+            <NodeRowCard
+              key={node.name}
+              groupName={activeGroup.name}
+              node={node}
+              isSelected={activeGroup.selected === node.name}
+              selectable={activeGroup.selectable}
+              live={isLive}
+              isTesting={nodeTesting}
+              onSelectNode={onSelectNode}
+              onTestNodeDelay={onTestNodeDelay}
+            />
+          );
+        })}
       </ul>
     </div>
   );

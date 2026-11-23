@@ -1,47 +1,15 @@
+/**
+ * Pure immutable state transitions and delay sorting helpers for strategy groups and proxy nodes.
+ */
+
+import { isLeafProxyProtocol } from './protocolBadges.ts';
 import type { ProxyGroupView, ProxyNodeView } from './types.ts';
 
-const PROTOCOL_BADGE_MAP: Readonly<Record<string, string>> = {
-  hysteria2: 'Hy2',
-  hy2: 'Hy2',
-  hysteria: 'Hy',
-  shadowsocks: 'SS',
-  ss: 'SS',
-  shadowsocksr: 'SSR',
-  ssr: 'SSR',
-  vless: 'VLESS',
-  vmess: 'VMess',
-  trojan: 'Trojan',
-  anytls: 'AnyTLS',
-  tuic: 'TUIC',
-  mieru: 'Mieru',
-  wireguard: 'WG',
-  wg: 'WG',
-  urltest: '自动',
-  selector: '策略',
-  select: '策略',
-  fallback: '故障转移',
-  loadbalance: '均衡',
-  direct: '直连',
-  reject: '拒绝',
-  rejectdrop: '拒绝',
-  snell: 'Snell',
-  socks5: 'SOCKS5',
-  http: 'HTTP',
-  ssh: 'SSH',
-};
+export { formatProxyError } from './errors.ts';
+export { formatProtocolBadge, isLeafProxyProtocol } from './protocolBadges.ts';
 
 /**
- * Format a Mihomo/ClashMeta protocol or group type name into a compact UI badge label.
- */
-export function formatProtocolBadge(protocol: string): string {
-  const trimmed = protocol.trim();
-  if (!trimmed) return '未知';
-  const key = trimmed.toLowerCase().replace(/[\s_-]+/g, '');
-  return PROTOCOL_BADGE_MAP[key] ?? trimmed;
-}
-
-/**
- * Immutably update the selected node of a single proxy group while preserving object references
+ * Immutably updates the selected node of a single proxy group while preserving object references
  * for all unaffected groups and node rows.
  */
 export function patchSelectedNode(
@@ -61,7 +29,7 @@ export function patchSelectedNode(
 }
 
 /**
- * Immutably update the delay and liveness of a single node across all groups that reference it.
+ * Immutably updates the delay and liveness of a single node across all groups that reference it.
  */
 export function patchNodeDelay(
   groups: ProxyGroupView[],
@@ -89,31 +57,10 @@ export function patchNodeDelay(
   return groupsChanged ? nextGroups : groups;
 }
 
-const NON_LEAF_PROTOCOLS = new Set([
-  'selector',
-  'select',
-  'urltest',
-  'fallback',
-  'loadbalance',
-  'relay',
-  'direct',
-  'reject',
-  'rejectdrop',
-  'pass',
-]);
-
-function isLeafProxyProtocol(protocol: string): boolean {
-  const key = protocol
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_-]+/g, '');
-  return key.length > 0 && !NON_LEAF_PROTOCOLS.has(key);
-}
-
 /**
- * Immutably merge a group latency test result map into all matching nodes across groups.
+ * Immutably merges a group latency test result map into all matching nodes across groups.
  * When `testedGroupName` is provided, leaf nodes inside that group omitted by Mihomo's
- * `/group/{name}/delay` response are marked timed out (`delayMs: null, alive: false`).
+ * `/group/{name}/delay` response are marked timed out (`delayMs: undefined, alive: false`).
  */
 export function patchGroupDelays(
   groups: ProxyGroupView[],
@@ -172,8 +119,8 @@ function sortableDelayValue(node: ProxyNodeView): number {
 }
 
 /**
- * Return nodes in original order or stably sorted ascending by valid latency (untested/timed-out
- * nodes placed at the bottom).
+ * Returns nodes in original declaration order or stably sorted ascending by valid latency
+ * (with untested and timed-out nodes placed at the bottom).
  */
 export function sortNodesByDelay(
   nodes: readonly ProxyNodeView[],
@@ -183,38 +130,4 @@ export function sortNodesByDelay(
     return nodes;
   }
   return [...nodes].sort((a, b) => sortableDelayValue(a) - sortableDelayValue(b));
-}
-
-const ERROR_MESSAGE_RULES: readonly [RegExp, string][] = [
-  [/timed?\s*out|timeout/i, '操作超时，请检查网络或内核状态'],
-  [/no active subscription/i, '请先导入并启用订阅后再启动代理'],
-  [/proxy core is not running|core is not running/i, '代理尚未启动，请先启动代理'],
-  [/mihomo binary not found/i, '未找到 Mihomo 内核文件，请检查模块安装'],
-  [/external controller did not become ready/i, 'Mihomo 内核启动超时，请稍后重试'],
-  [/failed to spawn mihomo/i, 'Mihomo 内核启动失败'],
-  [/subscription not found/i, '未找到对应的订阅配置'],
-  [/subscription name is required/i, '订阅名称不能为空'],
-  [/either url or rawYaml/i, '请提供订阅链接或 YAML 内容'],
-];
-
-/**
- * Convert an unknown RPC or runtime error into a concise Chinese user-facing message.
- */
-export function formatProxyError(err: unknown): string {
-  const raw =
-    err instanceof Error ? err.message : typeof err === 'string' ? err : String(err ?? '');
-  const trimmed = raw.trim();
-  if (!trimmed) return '操作失败，请稍后重试';
-
-  for (const [pattern, localized] of ERROR_MESSAGE_RULES) {
-    if (pattern.test(trimmed)) {
-      return localized;
-    }
-  }
-
-  const concise = trimmed.length > 110 ? `${trimmed.slice(0, 107)}...` : trimmed;
-  if (/[\u4e00-\u9fff]/.test(concise)) {
-    return concise;
-  }
-  return `操作失败：${concise}`;
 }

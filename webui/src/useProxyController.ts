@@ -1,19 +1,25 @@
+/**
+ * Root drawer state controller coordinating RPC invokers, push-event listeners,
+ * generation-guarded refreshes, and ref-counted busy tracking.
+ */
+
 import { type PluginBackendState, useHaptics } from '@pochita/sideveil-sdk';
 import { useToast } from '@pochita/ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { formatProxyError } from './nodeState.ts';
+import { formatProxyError } from './errors.ts';
 import {
+  isProxyTabId,
   PROXY_DEFAULTS,
   PROXY_EVENTS,
   type ProxyMode,
   type ProxyStatusResponse,
+  type ProxyTabId,
   type RoutingMode,
-  type SubscriptionImportParams,
   type SubscriptionListResponse,
-  type SubscriptionSummary,
 } from './types.ts';
 import { useProxyNodeActions } from './useProxyNodeActions.ts';
 import { useProxyRpc, useTypedProxyEvent } from './useProxyRpc.ts';
+import { useProxySubscriptionActions } from './useProxySubscriptionActions.ts';
 
 const INITIAL_STATUS: ProxyStatusResponse = {
   running: false,
@@ -25,28 +31,37 @@ const INITIAL_STATUS: ProxyStatusResponse = {
   autoUpdateHours: PROXY_DEFAULTS.DEFAULT_AUTO_UPDATE_HOURS,
 };
 
-interface StatusMutationOptions {
-  successToast?:
-    | string
-    | ((status: ProxyStatusResponse) => { message: string; tone: 'success' | 'warning' });
-  syncNodes?: boolean;
-}
+type StatusToastSpec =
+  | string
+  | ((status: ProxyStatusResponse) => { message: string; tone: 'success' | 'warning' });
 
+/**
+ * Primary controller hook for the SideVeil Proxy drawer workbench.
+ */
 export function useProxyController(isNativeHost: boolean, backendState: PluginBackendState) {
   const { trigger: triggerHaptic } = useHaptics();
   const { pushToast } = useToast();
   const rpc = useProxyRpc();
 
   const [status, setStatus] = useState<ProxyStatusResponse>(INITIAL_STATUS);
-  const [subscriptions, setSubscriptions] = useState<SubscriptionSummary[]>([]);
-  const [activeTab, setActiveTab] = useState<'nodes' | 'subscriptions' | 'settings'>('nodes');
+  const [activeTab, setActiveTab] = useState<ProxyTabId>('nodes');
   const [openImportSignal, setOpenImportSignal] = useState(0);
-  const [refreshingSubId, setRefreshingSubId] = useState<string | null>(null);
-  const [importingSub, setImportingSub] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const mountedRef = useRef(true);
+  const busyCountRef = useRef(0);
+  const refreshGenRef = useRef(0);
+  const statusEpochRef = useRef(0);
+  const groupsEpochRef = useRef(0);
   const statusRef = useRef(status);
   statusRef.current = status;
+
+  useEffect(
+    () => () => {
+      mountedRef.current = false;
+    },
+    [],
+  );
 
   const nodes = useProxyNodeActions({
     statusRef,
@@ -57,32 +72,63 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
     testGroupDelay: rpc.testGroupDelay,
   });
 
-  const applySubscriptionList = useCallback((res: SubscriptionListResponse | null | undefined) => {
-    if (!res || !Array.isArray(res.subscriptions)) return;
-    setSubscriptions(res.subscriptions);
-    setStatus((prev) => ({ ...prev, activeSubscriptionId: res.activeId }));
+  const commitStatus = useCallback((next: ProxyStatusResponse) => {
+    statusEpochRef.current += 1;
+    statusRef.current = next;
+    setStatus(next);
   }, []);
+
+  const patchActiveSubscriptionId = useCallback(
+    (activeSubscriptionId: string | undefined) =>
+      setStatus((prev) => ({ ...prev, activeSubscriptionId })),
+    [],
+  );
+
+  const applySubListRef = useRef<
+    (res: SubscriptionListResponse | null | undefined, allowStatusPatch: boolean) => void
+  >(() => {});
 
   const refreshAll = useCallback(
     async (silent = false) => {
+      const gen = ++refreshGenRef.current;
+      const statusEpochAtStart = statusEpochRef.current;
+      const groupsEpochAtStart = groupsEpochRef.current;
       try {
         const [statusRes, subRes, nodesRes] = await Promise.all([
           rpc.getStatus(),
           rpc.listSubscriptions(),
           rpc.listNodes(),
         ]);
-        if (statusRes) {
+        if (!mountedRef.current || gen !== refreshGenRef.current) return;
+        const statusUnchanged = statusEpochRef.current === statusEpochAtStart;
+        if (statusRes && statusUnchanged) {
           statusRef.current = statusRes;
           setStatus(statusRes);
         }
-        applySubscriptionList(subRes);
-        nodes.applyNodesList(nodesRes);
+        applySubListRef.current(subRes, statusUnchanged);
+        if (groupsEpochRef.current === groupsEpochAtStart) {
+          nodes.applyNodesList(nodesRes);
+        }
       } catch (err) {
         if (!silent) throw err;
       }
     },
-    [applySubscriptionList, nodes.applyNodesList, rpc],
+    [nodes.applyNodesList, rpc],
   );
+
+  const subs = useProxySubscriptionActions({
+    mountedRef,
+    triggerHaptic,
+    pushToast,
+    commitStatus,
+    patchActiveSubscriptionId,
+    refreshAll,
+    importSubscription: rpc.importSubscription,
+    selectSubscription: rpc.selectSubscription,
+    refreshSubscription: rpc.refreshSubscription,
+    deleteSubscription: rpc.deleteSubscription,
+  });
+  applySubListRef.current = subs.applySubscriptionList;
 
   useEffect(() => {
     if (isNativeHost && backendState === 'offline') return;
@@ -90,20 +136,20 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
   }, [backendState, isNativeHost, refreshAll]);
 
   useTypedProxyEvent(PROXY_EVENTS.STATUS_CHANGED, (payload) => {
-    if (payload && typeof payload === 'object') {
-      statusRef.current = payload;
-      setStatus(payload);
-      if (!payload.running) nodes.setNodesLive(false);
-    }
+    if (!mountedRef.current || !payload || typeof payload !== 'object') return;
+    commitStatus(payload);
+    if (!payload.running) nodes.setNodesLive(false);
   });
 
   useTypedProxyEvent(PROXY_EVENTS.GROUPS_UPDATED, (payload) => {
+    if (!mountedRef.current) return;
+    groupsEpochRef.current += 1;
     nodes.applyNodesList(payload);
   });
 
   const activeSubscriptionName = useMemo(
-    () => subscriptions.find((item) => item.id === status.activeSubscriptionId)?.name ?? null,
-    [status.activeSubscriptionId, subscriptions],
+    () => subs.subscriptions.find((item) => item.id === status.activeSubscriptionId)?.name ?? null,
+    [status.activeSubscriptionId, subs.subscriptions],
   );
 
   const runStatusMutation = useCallback(
@@ -111,34 +157,44 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
       haptic: 'click' | 'tick' | 'heavy',
       trackBusy: boolean,
       task: () => Promise<ProxyStatusResponse>,
-      options?: StatusMutationOptions,
+      successToast?: StatusToastSpec,
     ) => {
       void triggerHaptic(haptic);
-      if (trackBusy) setBusy(true);
+      if (trackBusy) {
+        busyCountRef.current += 1;
+        setBusy(true);
+      }
       void task()
         .then(async (res) => {
+          if (!mountedRef.current) return;
           if (res) {
-            statusRef.current = res;
-            setStatus(res);
+            commitStatus(res);
+            if (!res.running) nodes.setNodesLive(false);
           }
-          if (options?.successToast && res) {
-            if (typeof options.successToast === 'function') {
-              const toast = options.successToast(res);
-              pushToast(toast.message, toast.tone);
-            } else {
-              pushToast(options.successToast, 'success');
-            }
+          if (successToast && res) {
+            const toast =
+              typeof successToast === 'function'
+                ? successToast(res)
+                : { message: successToast, tone: 'success' as const };
+            pushToast(toast.message, toast.tone);
           }
-          if (options?.syncNodes) {
-            nodes.applyNodesList(await rpc.listNodes());
+          // The native daemon broadcasts GROUPS_UPDATED automatically; only poll in mock preview.
+          if (!isNativeHost) {
+            const mockNodes = await rpc.listNodes();
+            if (mountedRef.current) nodes.applyNodesList(mockNodes);
           }
         })
-        .catch((err) => pushToast(formatProxyError(err), 'danger'))
+        .catch((err) => {
+          if (mountedRef.current) pushToast(formatProxyError(err), 'danger');
+        })
         .finally(() => {
-          if (trackBusy) setBusy(false);
+          if (trackBusy) {
+            busyCountRef.current = Math.max(0, busyCountRef.current - 1);
+            if (mountedRef.current && busyCountRef.current === 0) setBusy(false);
+          }
         });
     },
-    [nodes.applyNodesList, pushToast, rpc, triggerHaptic],
+    [commitStatus, isNativeHost, nodes, pushToast, rpc, triggerHaptic],
   );
 
   const handleToggleEnabled = useCallback(
@@ -147,137 +203,56 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
         pushToast('请先导入并启用订阅后再启动代理', 'warning');
         return;
       }
-      runStatusMutation('click', true, () => rpc.setEnabled({ enabled }), {
-        syncNodes: true,
-        successToast: (res) =>
-          enabled && res.fallbackActive
-            ? { message: '代理已启动，TUN 异常已自动降级为本地端口', tone: 'warning' }
-            : { message: enabled ? '代理已启动' : '代理已停止', tone: 'success' },
-      });
+      const toastFn = (res: ProxyStatusResponse) =>
+        enabled && res.fallbackActive
+          ? { message: '代理已启动，TUN 异常已自动降级为本地端口', tone: 'warning' as const }
+          : { message: enabled ? '代理已启动' : '代理已停止', tone: 'success' as const };
+      runStatusMutation('click', true, () => rpc.setEnabled({ enabled }), toastFn);
     },
     [pushToast, rpc, runStatusMutation],
   );
 
   const handleChangeTab = useCallback(
     (val: string) => {
+      if (!isProxyTabId(val)) return;
       void triggerHaptic('tick');
-      setActiveTab(val as 'nodes' | 'subscriptions' | 'settings');
+      setActiveTab(val);
     },
     [triggerHaptic],
   );
-
   const handleChangeProxyMode = useCallback(
     (mode: ProxyMode) => runStatusMutation('tick', false, () => rpc.setMode({ mode })),
     [rpc, runStatusMutation],
   );
-
   const handleChangeRoutingMode = useCallback(
-    (routingMode: RoutingMode) =>
-      runStatusMutation('click', true, () => rpc.setRoutingMode({ routingMode }), {
-        successToast: routingMode === 'tun' ? '已切换至 TUN 透明接管' : '已切换至本地代理端口',
-      }),
+    (routingMode: RoutingMode) => {
+      const msg = routingMode === 'tun' ? '已切换至 TUN 透明接管' : '已切换至本地代理端口';
+      runStatusMutation('click', true, () => rpc.setRoutingMode({ routingMode }), msg);
+    },
     [rpc, runStatusMutation],
   );
-
   const handleChangeAutoUpdate = useCallback(
     (hours: number) => runStatusMutation('tick', false, () => rpc.setAutoUpdate({ hours })),
     [rpc, runStatusMutation],
   );
-
-  const handleRollbackNetwork = useCallback(
-    () =>
-      runStatusMutation('heavy', true, () => rpc.rollbackNetwork(), {
-        syncNodes: true,
-        successToast: '已停止代理并恢复宿主机网络',
-      }),
-    [rpc, runStatusMutation],
-  );
-
+  const handleRollbackNetwork = useCallback(() => {
+    runStatusMutation('heavy', true, () => rpc.rollbackNetwork(), '已停止代理并恢复宿主机网络');
+  }, [rpc, runStatusMutation]);
   const handleGoToImport = useCallback(() => {
     void triggerHaptic('tick');
     setActiveTab('subscriptions');
     setOpenImportSignal((prev) => prev + 1);
   }, [triggerHaptic]);
-
   const handleStartProxy = useCallback(() => handleToggleEnabled(true), [handleToggleEnabled]);
 
-  const handleImportSubscription = useCallback(
-    async (params: SubscriptionImportParams) => {
-      void triggerHaptic('click');
-      setImportingSub(true);
-      try {
-        const res = await rpc.importSubscription(params);
-        await refreshAll();
-        pushToast(`已导入订阅「${res.subscription.name}」`, 'success');
-      } catch (err) {
-        pushToast(formatProxyError(err), 'danger');
-        throw err;
-      } finally {
-        setImportingSub(false);
-      }
-    },
-    [pushToast, refreshAll, rpc, triggerHaptic],
-  );
-
-  const handleSelectSubscription = useCallback(
-    (id: string) => {
-      void triggerHaptic('click');
-      void rpc
-        .selectSubscription({ id })
-        .then((res) => {
-          if (res) {
-            statusRef.current = res;
-            setStatus(res);
-          }
-          return refreshAll();
-        })
-        .then(() => pushToast('已切换当前订阅', 'success'))
-        .catch((err) => pushToast(formatProxyError(err), 'danger'));
-    },
-    [pushToast, refreshAll, rpc, triggerHaptic],
-  );
-
-  const handleRefreshSubscription = useCallback(
-    (id: string) => {
-      void triggerHaptic('tick');
-      setRefreshingSubId(id);
-      void rpc
-        .refreshSubscription({ id })
-        .then((res) =>
-          refreshAll().then(() => pushToast(`订阅「${res.subscription.name}」已更新`, 'success')),
-        )
-        .catch((err) => pushToast(formatProxyError(err), 'danger'))
-        .finally(() => setRefreshingSubId((prev) => (prev === id ? null : prev)));
-    },
-    [pushToast, refreshAll, rpc, triggerHaptic],
-  );
-
-  const handleDeleteSubscription = useCallback(
-    (id: string) => {
-      void triggerHaptic('click');
-      void rpc
-        .deleteSubscription({ id })
-        .then(() => refreshAll())
-        .then(() => pushToast('已删除订阅', 'info'))
-        .catch((err) => pushToast(formatProxyError(err), 'danger'));
-    },
-    [pushToast, refreshAll, rpc, triggerHaptic],
-  );
-
   return {
+    ...nodes,
+    ...subs,
     status,
-    subscriptions,
-    groups: nodes.groups,
-    nodesLive: nodes.nodesLive,
     hasSubscription: status.activeSubscriptionId != null,
     activeSubscriptionName,
-    selectedGroupName: nodes.selectedGroupName,
     activeTab,
     openImportSignal,
-    testingNode: nodes.testingNode,
-    testingGroup: nodes.testingGroup,
-    refreshingSubId,
-    importingSub,
     busy,
     handleChangeTab,
     handleToggleEnabled,
@@ -285,15 +260,7 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
     handleChangeRoutingMode,
     handleChangeAutoUpdate,
     handleRollbackNetwork,
-    handleSelectGroup: nodes.handleSelectGroup,
-    handleSelectNode: nodes.handleSelectNode,
-    handleTestNodeDelay: nodes.handleTestNodeDelay,
-    handleTestGroupDelay: nodes.handleTestGroupDelay,
     handleGoToImport,
     handleStartProxy,
-    handleImportSubscription,
-    handleSelectSubscription,
-    handleRefreshSubscription,
-    handleDeleteSubscription,
   };
 }

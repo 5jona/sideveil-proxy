@@ -1,3 +1,8 @@
+/**
+ * Top status bar card displaying active subscription, core readiness badge, master enable switch,
+ * ClashMeta traffic mode selector (`rule` / `global` / `direct`), and fallback/error banners.
+ */
+
 import {
   Badge,
   Card,
@@ -15,6 +20,7 @@ const PROXY_MODE_OPTIONS: readonly SegmentedControlOption<ProxyMode>[] = [
   { value: 'direct', label: '直连' },
 ];
 
+/** Props for {@link StatusBarCard}. */
 export interface StatusBarCardProps {
   status: ProxyStatusResponse;
   activeSubscriptionName: string | null;
@@ -24,6 +30,9 @@ export interface StatusBarCardProps {
   onChangeProxyMode: (mode: ProxyMode) => void;
 }
 
+/**
+ * Renders the primary proxy control summary card at the top of the drawer.
+ */
 export function StatusBarCard({
   status,
   activeSubscriptionName,

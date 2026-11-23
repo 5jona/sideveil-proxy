@@ -1,9 +1,16 @@
+/**
+ * Memoized proxy node row card displaying selection state, protocol badge, latency badge,
+ * and an individual delay-probe trigger button.
+ */
+
 import { Badge, Button, cn } from '@pochita/ui';
 import { Check, Gauge } from 'lucide-react';
 import { memo } from 'react';
-import { formatProtocolBadge } from '../nodeState.ts';
-import { delayTone, type ProxyNodeView } from '../types.ts';
+import { delayTone } from '../formatters.ts';
+import { formatProtocolBadge } from '../protocolBadges.ts';
+import type { ProxyNodeView } from '../types.ts';
 
+/** Props for {@link NodeRowCard}. */
 export interface NodeRowCardProps {
   groupName: string;
   node: ProxyNodeView;
@@ -15,6 +22,9 @@ export interface NodeRowCardProps {
   onTestNodeDelay: (nodeName: string) => void;
 }
 
+/**
+ * Memoized 340dp node card avoiding unnecessary re-renders when sibling nodes update latency.
+ */
 export const NodeRowCard = memo(function NodeRowCard({
   groupName,
   node,
