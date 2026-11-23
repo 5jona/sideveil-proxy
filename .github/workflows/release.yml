@@ -60,9 +60,13 @@ jobs:
           echo "Using sdkmanager: ${SDKMANAGER} (SDK_ROOT=${SDK_ROOT})"
           yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null || true
           "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install "ndk;30.0.16248370"
+          NDK_BIN="${SDK_ROOT}/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "${NDK_BIN}" >> "${GITHUB_PATH}"
           echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
           echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/30.0.16248370" >> "${GITHUB_ENV}"
+          echo "AR_aarch64_linux_android=${NDK_BIN}/llvm-ar" >> "${GITHUB_ENV}"
+          echo "RANLIB_aarch64_linux_android=${NDK_BIN}/llvm-ranlib" >> "${GITHUB_ENV}"
 
       - name: Install WebUI dependencies
         run: pnpm --dir webui install --frozen-lockfile
