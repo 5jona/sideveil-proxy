@@ -3,7 +3,7 @@ import {
   type TypedPluginClientOptions,
   usePluginEvent,
   useTypedPluginClient,
-} from '@pochita/sideveil-sdk';
+} from '@gojona/sideveil-sdk';
 import { useMemo } from 'react';
 import {
   PROXY_METHODS,

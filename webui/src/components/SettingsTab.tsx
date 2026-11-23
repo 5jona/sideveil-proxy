@@ -10,7 +10,7 @@ import {
   SegmentedControl,
   type SegmentedControlOption,
   SettingRow,
-} from '@pochita/ui';
+} from '@gojona/ui';
 import { RotateCcw, ShieldAlert } from 'lucide-react';
 import type {
   ProxySettingsResponse,

@@ -3,8 +3,8 @@
  * generation-guarded refreshes, and ref-counted busy tracking.
  */
 
-import { type PluginBackendState, useHaptics } from '@pochita/sideveil-sdk';
-import { useToast } from '@pochita/ui';
+import { type PluginBackendState, useHaptics } from '@gojona/sideveil-sdk';
+import { useToast } from '@gojona/ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatProxyError } from './errors.ts';
 import {

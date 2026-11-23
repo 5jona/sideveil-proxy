@@ -1,15 +1,15 @@
 /**
- * Host theme synchronization hook binding SideVeil panel theme and color mode to `@pochita/ui`.
+ * Host theme synchronization hook binding SideVeil panel theme and color mode to `@gojona/ui`.
  */
 
-import { useSyncedPluginTheme as useSdkSyncedPluginTheme } from '@pochita/sideveil-sdk';
+import { useSyncedPluginTheme as useSdkSyncedPluginTheme } from '@gojona/sideveil-sdk';
 import {
   type ColorMode,
   isValidThemeId,
   type ResolvedColorScheme,
   type ThemeId,
   useTheme,
-} from '@pochita/ui';
+} from '@gojona/ui';
 
 /** Synchronized theme state returned by {@link useSyncedTheme}. */
 export interface SyncedThemeState {

@@ -10,7 +10,7 @@ import {
   type SegmentedControlOption,
   StatusBanner,
   Switch,
-} from '@pochita/ui';
+} from '@gojona/ui';
 import { Shield, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { ProxyMode, ProxyStatusResponse } from '../types.ts';
 

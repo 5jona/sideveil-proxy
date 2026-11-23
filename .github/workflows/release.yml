@@ -1,0 +1,129 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (optional; defaults to ref tag or module.prop version)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Publish KernelSU Release
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ github.workspace }}/scripts/aarch64-android-linker.sh
+      CC_aarch64_linux_android: ${{ github.workspace }}/scripts/aarch64-android-linker.sh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain and Android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: daemon
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "12.22.0"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+          cache-dependency-path: webui/pnpm-lock.yaml
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK 30.0.16248370
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "ndk;30.0.16248370"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.16248370" >> "${GITHUB_ENV}"
+
+      - name: Install WebUI dependencies
+        run: pnpm --dir webui install --frozen-lockfile
+
+      - name: Check contracts and validate fixtures
+        run: |
+          webui/node_modules/.bin/pochita-contracts-gen check contracts/proxy.contract.json
+          webui/node_modules/.bin/pochita-contracts-gen validate-fixtures contracts/schemas/proxy.schema.json contracts/fixtures
+
+      - name: Build KernelSU module package
+        run: bash build.sh
+
+      - name: Resolve release tag and package assets
+        id: package
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${INPUT_TAG:-}" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="$(grep -E '^version=' module.prop | head -n 1 | cut -d= -f2-)"
+          fi
+          case "${TAG}" in
+            v*) ;;
+            *) TAG="v${TAG}" ;;
+          esac
+
+          mkdir -p release-assets
+          cp out/sideveil-proxy.zip "release-assets/sideveil-proxy-${TAG}.zip"
+          (
+            cd release-assets
+            sha256sum "sideveil-proxy-${TAG}.zip" > SHA256SUMS.txt
+          )
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sideveil-proxy-${{ steps.package.outputs.tag }}
+          path: |
+            release-assets/sideveil-proxy-${{ steps.package.outputs.tag }}.zip
+            release-assets/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.package.outputs.tag }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              "release-assets/sideveil-proxy-${TAG}.zip" \
+              "release-assets/SHA256SUMS.txt" \
+              --clobber
+          else
+            extra_args=()
+            if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
+              extra_args+=(--target "${GITHUB_SHA}")
+            fi
+            gh release create "${TAG}" \
+              "release-assets/sideveil-proxy-${TAG}.zip" \
+              "release-assets/SHA256SUMS.txt" \
+              --title "SideVeil Proxy ${TAG}" \
+              --generate-notes \
+              "${extra_args[@]}"
+          fi

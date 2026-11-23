@@ -11,7 +11,7 @@ import {
   type FilterChipOption,
   FilterChips,
   StatusBanner,
-} from '@pochita/ui';
+} from '@gojona/ui';
 import { ArrowUpDown, Network, Play, Zap } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { sortNodesByDelay } from '../nodeState.ts';

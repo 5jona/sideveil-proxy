@@ -2,13 +2,7 @@
  * Subscriptions management tab composing the import sheet, profile cards, and auto-update schedule.
  */
 
-import {
-  Badge,
-  Card,
-  EmptyState,
-  SegmentedControl,
-  type SegmentedControlOption,
-} from '@pochita/ui';
+import { Badge, Card, EmptyState, SegmentedControl, type SegmentedControlOption } from '@gojona/ui';
 import { Rss } from 'lucide-react';
 import type { SubscriptionImportParams, SubscriptionSummary } from '../types.ts';
 import { SubscriptionCard } from './SubscriptionCard.tsx';

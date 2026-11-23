@@ -2,7 +2,7 @@
  * Expandable subscription import card supporting remote ClashMeta URLs and raw YAML paste.
  */
 
-import { Button, Card, Input, SegmentedControl, type SegmentedControlOption } from '@pochita/ui';
+import { Button, Card, Input, SegmentedControl, type SegmentedControlOption } from '@gojona/ui';
 import { ChevronDown, ChevronUp, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatProxyError } from '../errors.ts';

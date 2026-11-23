@@ -2,7 +2,7 @@
  * Browser preview mock JSON-RPC 2.0 handler implementing all 19 SideVeil Proxy methods.
  */
 
-import type { MockRpcHandler } from '@pochita/bridge';
+import type { MockRpcHandler } from '@gojona/bridge';
 import {
   applyMockAdvancedConfig,
   applyMockSmartToggle,

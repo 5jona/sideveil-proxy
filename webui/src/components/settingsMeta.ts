@@ -2,7 +2,7 @@
  * Static UI option descriptors, badge metadata, and SSID parser shared by Settings cards.
  */
 
-import type { FilterChipOption, SegmentedControlOption } from '@pochita/ui';
+import type { FilterChipOption, SegmentedControlOption } from '@gojona/ui';
 import type { CoreLogLevel, DnsEnhancedMode, SmartNetworkEnv, TunStack } from '../types.ts';
 
 export const TUN_STACK_OPTIONS: readonly SegmentedControlOption<TunStack>[] = [
