@@ -34,6 +34,10 @@ chown 0:0 "$DATA_TARGET"
 chmod 0700 "$DATA_TARGET"
 
 if [ -d "$MODPATH/plugin" ]; then
+    if [ -d "$MODPATH/plugin/web" ]; then
+        rm -rf "$PLUGIN_TARGET/web/assets"
+        rm -rf "$PLUGIN_TARGET/web"
+    fi
     cp -rf "$MODPATH/plugin"/* "$PLUGIN_TARGET/"
     chown -R 0:1000 "$PLUGIN_TARGET"
     find "$PLUGIN_TARGET" -type d -exec chmod 0755 {} +

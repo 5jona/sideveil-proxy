@@ -21,6 +21,21 @@ run_in_env() {
     fi
 }
 
+echo "[*] Checking Rust daemon workspace..."
+if command -v mise >/dev/null 2>&1; then
+    (
+        cd "${SCRIPT_DIR}"
+        mise run daemon:check
+    )
+else
+    (
+        cd "${DAEMON_DIR}"
+        cargo fmt --check
+        cargo clippy --workspace --all-targets -- -D warnings
+        cargo test --workspace
+    )
+fi
+
 echo "[*] Cross-compiling sideveil-proxy-daemon (aarch64-linux-android)..."
 (
     cd "${DAEMON_DIR}"
@@ -61,13 +76,14 @@ rm -f "${OUTPUT_DIR}/${PACKAGE_NAME}"
 
 echo "[*] Packaging KernelSU archive -> ${OUTPUT_DIR}/${PACKAGE_NAME}..."
 
-python3 - <<EOF
+python3 - "${SCRIPT_DIR}" "${OUTPUT_DIR}/${PACKAGE_NAME}" <<'EOF'
 import os
 import stat
+import sys
 import zipfile
 
-script_dir = "${SCRIPT_DIR}"
-output_zip = os.path.join("${OUTPUT_DIR}", "${PACKAGE_NAME}")
+script_dir = sys.argv[1]
+output_zip = sys.argv[2]
 
 explicit_files = [
     ("module.prop", 0o644),

@@ -17,22 +17,7 @@ VERSION="${MIHOMO_VERSION:-${DEFAULT_VERSION}}"
 
 mkdir -p "${CACHE_DIR}" "${BIN_DIR}"
 
-if [ "${SKIP_DOWNLOAD}" = "1" ] || [ "${SKIP_DOWNLOAD}" = "true" ]; then
-    if [ -x "${DEST_BIN}" ]; then
-        echo "[*] SKIP_MIHOMO_DOWNLOAD set and ${DEST_BIN} exists. Skipping fetch."
-        exit 0
-    elif [ -x "${CACHE_DIR}/mihomo-android-arm64-v8" ]; then
-        echo "[*] Reusing cached ${CACHE_DIR}/mihomo-android-arm64-v8"
-        cp "${CACHE_DIR}/mihomo-android-arm64-v8" "${DEST_BIN}"
-        chmod +x "${DEST_BIN}"
-        exit 0
-    else
-        echo "[!] Error: SKIP_MIHOMO_DOWNLOAD=1 but neither ${DEST_BIN} nor cache exists." >&2
-        exit 1
-    fi
-fi
-
-if [ "${VERSION}" = "latest" ]; then
+if [ "${VERSION}" = "latest" ] && [ "${SKIP_DOWNLOAD}" != "1" ] && [ "${SKIP_DOWNLOAD}" != "true" ]; then
     echo "[*] Querying GitHub API for latest Mihomo release tag..."
     LATEST_TAG=$(curl -sSL -H "Accept: application/vnd.github.v3+json" \
         https://api.github.com/repos/MetaCubeX/mihomo/releases/latest 2>/dev/null \
@@ -46,14 +31,37 @@ if [ "${VERSION}" = "latest" ]; then
     fi
 fi
 
-CACHE_GZ="${CACHE_DIR}/mihomo-android-arm64-v8-${VERSION}.gz"
-CACHE_BIN="${CACHE_DIR}/mihomo-android-arm64-v8"
+CACHE_GZ="${CACHE_DIR}/mihomo-${VERSION}-android-arm64-v8.gz"
+CACHE_BIN="${CACHE_DIR}/mihomo-${VERSION}-android-arm64-v8"
+LEGACY_CACHE_BIN="${CACHE_DIR}/mihomo-android-arm64-v8"
 
-# Check if uncompressed cached binary exists and works
-if [ -f "${CACHE_GZ}" ] && [ ! -f "${CACHE_BIN}" ]; then
+if [ "${SKIP_DOWNLOAD}" = "1" ] || [ "${SKIP_DOWNLOAD}" = "true" ]; then
+    if [ -x "${DEST_BIN}" ]; then
+        echo "[*] SKIP_MIHOMO_DOWNLOAD set and ${DEST_BIN} exists. Skipping fetch."
+        exit 0
+    elif [ -x "${CACHE_BIN}" ]; then
+        echo "[*] Reusing versioned cached binary ${CACHE_BIN}"
+        cp "${CACHE_BIN}" "${DEST_BIN}"
+        chmod +x "${DEST_BIN}"
+        exit 0
+    elif [ -x "${LEGACY_CACHE_BIN}" ]; then
+        echo "[*] Reusing legacy cached binary ${LEGACY_CACHE_BIN}"
+        cp "${LEGACY_CACHE_BIN}" "${DEST_BIN}"
+        chmod +x "${DEST_BIN}"
+        exit 0
+    else
+        echo "[!] Error: SKIP_MIHOMO_DOWNLOAD=1 but neither ${DEST_BIN} nor cache exists." >&2
+        exit 1
+    fi
+fi
+
+# Decompress versioned archive if extracted binary is missing
+if [ -f "${CACHE_GZ}" ] && [ ! -x "${CACHE_BIN}" ]; then
     echo "[*] Decompressing cached archive ${CACHE_GZ}..."
-    gzip -dc "${CACHE_GZ}" > "${CACHE_BIN}"
-    chmod +x "${CACHE_BIN}"
+    TMP_BIN="${CACHE_BIN}.tmp.$$"
+    gzip -dc "${CACHE_GZ}" > "${TMP_BIN}"
+    chmod +x "${TMP_BIN}"
+    mv -f "${TMP_BIN}" "${CACHE_BIN}"
 fi
 
 if [ -x "${CACHE_BIN}" ] && [ -f "${CACHE_GZ}" ]; then
@@ -66,8 +74,9 @@ fi
 DOWNLOAD_URL="https://github.com/MetaCubeX/mihomo/releases/download/${VERSION}/mihomo-android-arm64-v8-${VERSION}.gz"
 echo "[*] Downloading Mihomo binary from: ${DOWNLOAD_URL}..."
 
-TMP_GZ="${CACHE_DIR}/mihomo-download.tmp.gz"
-rm -f "${TMP_GZ}"
+TMP_GZ="${CACHE_DIR}/mihomo-${VERSION}-download.tmp.$$.gz"
+TMP_BIN="${CACHE_BIN}.tmp.$$"
+rm -f "${TMP_GZ}" "${TMP_BIN}"
 
 if command -v curl >/dev/null 2>&1; then
     curl -fL --progress-bar -o "${TMP_GZ}" "${DOWNLOAD_URL}"
@@ -78,12 +87,13 @@ else
     exit 1
 fi
 
-mv "${TMP_GZ}" "${CACHE_GZ}"
+mv -f "${TMP_GZ}" "${CACHE_GZ}"
 echo "[*] Decompressing ${CACHE_GZ} -> ${CACHE_BIN}..."
-gzip -dc "${CACHE_GZ}" > "${CACHE_BIN}"
-chmod +x "${CACHE_BIN}"
+gzip -dc "${CACHE_GZ}" > "${TMP_BIN}"
+chmod +x "${TMP_BIN}"
+mv -f "${TMP_BIN}" "${CACHE_BIN}"
 
 cp "${CACHE_BIN}" "${DEST_BIN}"
 chmod +x "${DEST_BIN}"
 
-echo "[+] Successfully prepared Mihomo binary at ${DEST_BIN}"
+echo "[+] Successfully prepared Mihomo binary (${VERSION}) at ${DEST_BIN}"

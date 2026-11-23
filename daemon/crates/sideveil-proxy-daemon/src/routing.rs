@@ -1,19 +1,28 @@
-//! Android 16+ (GKI iptables-legacy) TUN routing manager and atomic anti-disconnect rollback.
+//! Android 16+ (GKI iptables-legacy / ip6tables-legacy) dual-stack TUN routing manager
+//! and atomic anti-disconnect rollback.
 //!
 //! Safety invariants:
 //! - Never modifies `table main` or Android `netd` physical tables; uses dedicated `table 2024`.
 //! - Uses high-bit fwmarks (`0x0040_0000` TUN, `0x0020_0000` mihomo outbound bypass) with mask
 //!   `0xfff0_0000`, never touching Android `netd`'s low 20 bits (`0x000fffff`).
-//! - Uses dedicated `iptables` custom chains (`SIDEVEIL_PROXY_OUT`, `SIDEVEIL_PROXY_PRE`).
-//! - Always bypasses loopback, LAN/RFC1918, multicast, SSH (22/2222), ADB (5555),
+//! - Uses dedicated `iptables`/`ip6tables` custom chains (`SIDEVEIL_PROXY_OUT`, `SIDEVEIL_PROXY_PRE`).
+//! - Always bypasses loopback, LAN/RFC1918/ULA/link-local, multicast, SSH (22/2222), ADB (5555),
 //!   Android Private DNS DoT (tcp/853), and Strata container interfaces (`ovnet0`, `vgate0`).
-//! - `rollback_tun_routing()` is fully idempotent and safe to call multiple times.
+//! - `rollback_tun_routing()` matches exact fwmark + table + priority and is fully idempotent.
 
+mod plan;
+
+use std::path::Path;
 use std::time::Duration;
 
+use proxy_core::PLUGIN_ID;
 use thiserror::Error;
 use tokio::net::TcpStream;
 use tokio::process::Command;
+
+use self::plan::{
+    CmdSpec, IpFamily, build_apply_plan, build_route_flush_args, build_rule_del_args,
+};
 
 pub const TUN_DEVICE: &str = "sideveil-tun0";
 pub const ROUTE_TABLE: &str = "2024";
@@ -25,21 +34,6 @@ pub const MIHOMO_BYPASS_MARK_HEX: &str = "0x00200000";
 
 const CHAIN_OUT: &str = "SIDEVEIL_PROXY_OUT";
 const CHAIN_PRE: &str = "SIDEVEIL_PROXY_PRE";
-
-const BYPASS_CIDRS_V4: &[&str] = &[
-    "127.0.0.0/8",
-    "10.0.0.0/8",
-    "100.64.0.0/10",
-    "169.254.0.0/16",
-    "172.16.0.0/12",
-    "192.168.0.0/16",
-    "224.0.0.0/4",
-    "240.0.0.0/4",
-    "255.255.255.255/32",
-];
-
-const BYPASS_TCP_PORTS: &[&str] = &["22", "853", "2222", "5555"];
-const BYPASS_IFACES: &[&str] = &["lo", "ovnet0", "vgate0", TUN_DEVICE];
 
 #[derive(Debug, Error)]
 pub enum RoutingError {
@@ -76,128 +70,45 @@ pub async fn apply_tun_routing(device: &str) -> Result<(), RoutingError> {
 }
 
 async fn apply_tun_routing_inner(device: &str) -> Result<(), RoutingError> {
-    run_cmd("ip", &["link", "set", "dev", device, "up"]).await?;
-    run_cmd(
-        "ip",
-        &[
-            "route",
-            "replace",
-            "default",
-            "dev",
-            device,
-            "table",
-            ROUTE_TABLE,
-        ],
-    )
-    .await?;
-    run_cmd(
-        "ip",
-        &[
-            "rule",
-            "add",
-            "fwmark",
-            &format!("{TUN_FWMARK_HEX}/{FWMARK_MASK_HEX}"),
-            "lookup",
-            ROUTE_TABLE,
-            "pref",
-            RULE_PRIORITY,
-        ],
-    )
-    .await?;
+    let ipt4 = resolve_iptables_bin();
+    execute_plan(&build_apply_plan(IpFamily::V4, device, ipt4)).await?;
 
-    let ipt = resolve_iptables_bin();
-    setup_custom_chain(ipt, CHAIN_OUT, true).await?;
-    setup_custom_chain(ipt, CHAIN_PRE, false).await?;
-
-    run_cmd(ipt, &["-t", "mangle", "-A", "OUTPUT", "-j", CHAIN_OUT]).await?;
-    run_cmd(ipt, &["-t", "mangle", "-A", "PREROUTING", "-j", CHAIN_PRE]).await?;
+    let ipt6 = resolve_ip6tables_bin();
+    if let Err(err) = execute_plan(&build_apply_plan(IpFamily::V6, device, ipt6)).await {
+        eprintln!(
+            "[{PLUGIN_ID}] IPv6 TUN routing unavailable; keeping IPv4 TUN active after IPv6 cleanup: {err}"
+        );
+        rollback_family(IpFamily::V6, ipt6).await;
+    }
     Ok(())
 }
 
-async fn setup_custom_chain(ipt: &str, chain: &str, is_output: bool) -> Result<(), RoutingError> {
-    let _ = run_cmd_ok(ipt, &["-t", "mangle", "-N", chain]).await;
-    run_cmd(ipt, &["-t", "mangle", "-F", chain]).await?;
-
-    // Bypass packets originating from mihomo itself (marked via `routing-mark`).
-    run_cmd(
-        ipt,
-        &[
-            "-t",
-            "mangle",
-            "-A",
-            chain,
-            "-m",
-            "mark",
-            "--mark",
-            &format!("{MIHOMO_BYPASS_MARK_HEX}/{FWMARK_MASK_HEX}"),
-            "-j",
-            "RETURN",
-        ],
-    )
-    .await?;
-
-    for iface in BYPASS_IFACES {
-        let flag = if is_output { "-o" } else { "-i" };
-        run_cmd(
-            ipt,
-            &["-t", "mangle", "-A", chain, flag, iface, "-j", "RETURN"],
-        )
-        .await?;
-    }
-
-    for cidr in BYPASS_CIDRS_V4 {
-        run_cmd(
-            ipt,
-            &["-t", "mangle", "-A", chain, "-d", cidr, "-j", "RETURN"],
-        )
-        .await?;
-    }
-
-    for port in BYPASS_TCP_PORTS {
-        run_cmd(
-            ipt,
-            &[
-                "-t", "mangle", "-A", chain, "-p", "tcp", "--dport", port, "-j", "RETURN",
-            ],
-        )
-        .await?;
-        if is_output {
-            run_cmd(
-                ipt,
-                &[
-                    "-t", "mangle", "-A", chain, "-p", "tcp", "--sport", port, "-j", "RETURN",
-                ],
-            )
-            .await?;
+async fn execute_plan(plan: &[CmdSpec]) -> Result<(), RoutingError> {
+    for step in plan {
+        let arg_refs: Vec<&str> = step.args.iter().map(String::as_str).collect();
+        if step.allow_failure {
+            let _ = run_cmd_ok(&step.program, &arg_refs).await;
+        } else {
+            run_cmd(&step.program, &arg_refs).await?;
         }
     }
-
-    // Mark remaining TCP/UDP traffic for table 2024 lookup into TUN.
-    for proto in ["tcp", "udp"] {
-        run_cmd(
-            ipt,
-            &[
-                "-t",
-                "mangle",
-                "-A",
-                chain,
-                "-p",
-                proto,
-                "-j",
-                "MARK",
-                "--set-xmark",
-                &format!("{TUN_FWMARK_HEX}/{FWMARK_MASK_HEX}"),
-            ],
-        )
-        .await?;
-    }
     Ok(())
 }
 
-/// Atomically detaches custom chains, flushes table 2024, removes policy rules,
-/// and briefly rejects stale Fake-IP sockets so apps re-resolve cleanly.
+/// Atomically detaches IPv4/IPv6 custom chains, flushes table 2024, removes exact-matched
+/// policy rules, and briefly rejects stale Fake-IP sockets so apps re-resolve cleanly.
 pub async fn rollback_tun_routing() {
-    let ipt = resolve_iptables_bin();
+    rollback_family(IpFamily::V4, resolve_iptables_bin()).await;
+    rollback_family(IpFamily::V6, resolve_ip6tables_bin()).await;
+
+    // Reset stale Fake-IP sockets (198.18.0.0/15) briefly so cached apps re-resolve DNS.
+    if run_cmd_ok("ip", &["route", "replace", "prohibit", "198.18.0.0/15"]).await {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let _ = run_cmd_ok("ip", &["route", "del", "prohibit", "198.18.0.0/15"]).await;
+    }
+}
+
+async fn rollback_family(family: IpFamily, ipt: &str) {
     for (parent, chain) in [("OUTPUT", CHAIN_OUT), ("PREROUTING", CHAIN_PRE)] {
         for _ in 0..4 {
             if !run_cmd_ok(ipt, &["-t", "mangle", "-D", parent, "-j", chain]).await {
@@ -208,18 +119,17 @@ pub async fn rollback_tun_routing() {
         let _ = run_cmd_ok(ipt, &["-t", "mangle", "-X", chain]).await;
     }
 
+    let rule_del = build_rule_del_args(family);
+    let rule_del_refs: Vec<&str> = rule_del.iter().map(String::as_str).collect();
     for _ in 0..4 {
-        if !run_cmd_ok("ip", &["rule", "del", "pref", RULE_PRIORITY]).await {
+        if !run_cmd_ok("ip", &rule_del_refs).await {
             break;
         }
     }
-    let _ = run_cmd_ok("ip", &["route", "flush", "table", ROUTE_TABLE]).await;
 
-    // Reset stale Fake-IP sockets (198.18.0.0/15) briefly so cached apps re-resolve DNS.
-    if run_cmd_ok("ip", &["route", "replace", "prohibit", "198.18.0.0/15"]).await {
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        let _ = run_cmd_ok("ip", &["route", "del", "prohibit", "198.18.0.0/15"]).await;
-    }
+    let route_flush = build_route_flush_args(family);
+    let route_flush_refs: Vec<&str> = route_flush.iter().map(String::as_str).collect();
+    let _ = run_cmd_ok("ip", &route_flush_refs).await;
 }
 
 /// 3-second Canary probe verifying the local Mihomo proxy socket is accepting connections
@@ -238,12 +148,22 @@ pub async fn canary_probe(mixed_port: u16) -> Result<(), RoutingError> {
 }
 
 fn resolve_iptables_bin() -> &'static str {
-    if std::path::Path::new("/system/bin/iptables-legacy").exists() {
+    if Path::new("/system/bin/iptables-legacy").exists() {
         "/system/bin/iptables-legacy"
-    } else if std::path::Path::new("/system/bin/iptables").exists() {
+    } else if Path::new("/system/bin/iptables").exists() {
         "/system/bin/iptables"
     } else {
         "iptables"
+    }
+}
+
+fn resolve_ip6tables_bin() -> &'static str {
+    if Path::new("/system/bin/ip6tables-legacy").exists() {
+        "/system/bin/ip6tables-legacy"
+    } else if Path::new("/system/bin/ip6tables").exists() {
+        "/system/bin/ip6tables"
+    } else {
+        "ip6tables"
     }
 }
 

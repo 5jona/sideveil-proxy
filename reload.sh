@@ -232,13 +232,21 @@ push_dir() {
     esac
 }
 
+run_in_env() {
+    if command -v mise >/dev/null 2>&1; then
+        mise exec -- "$@"
+    else
+        "$@"
+    fi
+}
+
 # 1. Local builds
 if [ "$SKIP_BUILD" -eq 0 ]; then
     if [ "$DEPLOY_MODE" = "full" ] || [ "$DEPLOY_MODE" = "daemon" ]; then
         echo "[*] Building sideveil-proxy-daemon..."
         (
             cd "${SCRIPT_DIR}/daemon"
-            cargo build --release --target aarch64-linux-android -p sideveil-proxy-daemon
+            run_in_env cargo build --release --target aarch64-linux-android -p sideveil-proxy-daemon
         )
         mkdir -p "${SCRIPT_DIR}/bin"
         cp "${SCRIPT_DIR}/daemon/target/aarch64-linux-android/release/sideveil-proxy-daemon" "${SCRIPT_DIR}/bin/sideveil-proxy-daemon"
@@ -249,7 +257,7 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
         echo "[*] Building WebUI bundle..."
         (
             cd "${SCRIPT_DIR}/webui"
-            pnpm build
+            run_in_env pnpm build
         )
     fi
 fi
