@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts-and-webui:
+    name: Contracts & WebUI
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "12.22.0"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+          cache-dependency-path: webui/pnpm-lock.yaml
+
+      - name: Install WebUI dependencies
+        run: pnpm --dir webui install --frozen-lockfile
+
+      - name: Check contracts and validate fixtures
+        run: |
+          webui/node_modules/.bin/pochita-contracts-gen check contracts/proxy.contract.json
+          webui/node_modules/.bin/pochita-contracts-gen validate-fixtures contracts/schemas/proxy.schema.json contracts/fixtures
+
+      - name: Run WebUI checks
+        run: pnpm --dir webui check
+
+  daemon-rust:
+    name: Daemon Rust
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: daemon
+
+      - name: Check Rust formatting
+        working-directory: daemon
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        working-directory: daemon
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace tests
+        working-directory: daemon
+        run: cargo test --workspace

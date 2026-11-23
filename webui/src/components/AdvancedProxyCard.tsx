@@ -11,7 +11,7 @@ import {
   SegmentedControl,
   SettingRow,
   Switch,
-} from '@pochita/ui';
+} from '@gojona/ui';
 import { RotateCw, Sliders } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { CoreLogLevel, ProxyAdvancedConfig, UpdateAdvancedConfigParams } from '../types.ts';

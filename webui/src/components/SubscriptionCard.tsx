@@ -2,7 +2,7 @@
  * Single subscription profile card rendering redacted origin, quota usage, and CRUD actions.
  */
 
-import { Badge, Button, Card, cn, ProgressBar } from '@pochita/ui';
+import { Badge, Button, Card, cn, ProgressBar } from '@gojona/ui';
 import { Check, RefreshCw, Trash2 } from 'lucide-react';
 import { formatBytes, formatExpireDate } from '../formatters.ts';
 import type { SubscriptionSummary } from '../types.ts';

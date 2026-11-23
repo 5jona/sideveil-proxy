@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import {
+  collectFixtureFiles,
+  validateFixtureData,
+  validateFixtureFile,
+} from '@gojona/contracts-gen';
 import { PROXY_DEFAULTS, PROXY_METHODS } from '../src/generated/proxyContract.ts';
 import { PROXY_PLUGIN_ID, PROXY_PLUGIN_MANIFEST } from '../src/manifest.ts';
 import { createMockProxyHandlers } from '../src/mockProxyBridge.ts';
@@ -12,14 +17,6 @@ const WEBUI_ROOT = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(WEBUI_ROOT, '..');
 const SCHEMA_PATH = path.join(REPO_ROOT, 'contracts/schemas/proxy.schema.json');
 const FIXTURES_DIR = path.join(REPO_ROOT, 'contracts/fixtures');
-const VALIDATOR_PATH = path.resolve(
-  REPO_ROOT,
-  '../../../pochita-webui-kit/packages/contracts-gen/src/validator.mjs',
-);
-
-const { collectFixtureFiles, validateFixtureData, validateFixtureFile } = await import(
-  pathToFileURL(VALIDATOR_PATH).href
-);
 
 const rootSchema = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
 

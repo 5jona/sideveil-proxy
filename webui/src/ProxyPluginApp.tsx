@@ -3,13 +3,13 @@
  * bridge transport, and tab navigation (`nodes`, `subscriptions`, `settings`).
  */
 
-import type { BridgeOptions } from '@pochita/bridge';
+import type { BridgeOptions } from '@gojona/bridge';
 import {
   resolvePluginOrigin,
   SideVeilPluginProvider,
   useContainerAction,
   usePluginBackendState,
-} from '@pochita/sideveil-sdk';
+} from '@gojona/sideveil-sdk';
 import {
   AppShell,
   Badge,
@@ -21,7 +21,7 @@ import {
   TabsTrigger,
   ThemeProvider,
   ToastProvider,
-} from '@pochita/ui';
+} from '@gojona/ui';
 import { Globe, Network, Rss, Settings2, X } from 'lucide-react';
 import { useMemo } from 'react';
 import { NodesTab } from './components/NodesTab.tsx';

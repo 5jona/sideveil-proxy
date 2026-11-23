@@ -2,7 +2,7 @@
  * OpenClash / trusted Wi-Fi smart environment auto-toggle settings card (340dp drawer safe).
  */
 
-import { Badge, Button, Card, Input, SettingRow, Switch } from '@pochita/ui';
+import { Badge, Button, Card, Input, SettingRow, Switch } from '@gojona/ui';
 import { Plus, Radar, RefreshCw, Save, Wifi } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type {

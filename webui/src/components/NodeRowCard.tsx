@@ -3,7 +3,7 @@
  * and an individual delay-probe trigger button.
  */
 
-import { Badge, Button, cn } from '@pochita/ui';
+import { Badge, Button, cn } from '@gojona/ui';
 import { Check, Gauge } from 'lucide-react';
 import { memo } from 'react';
 import { delayTone } from '../formatters.ts';

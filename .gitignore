@@ -5,8 +5,10 @@ bin/
 *.zip
 *.tar.gz
 
-# Daemon build artifacts
+# Daemon build artifacts and local Cargo overrides
 daemon/target/
+daemon/.cargo/config.toml
+.cargo/config.toml
 
 # WebUI dependencies and build outputs
 webui/node_modules/
