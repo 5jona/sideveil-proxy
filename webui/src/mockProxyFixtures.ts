@@ -6,9 +6,12 @@ import {
   PROXY_DEFAULTS,
   type ProxyGroupView,
   type ProxyNodeView,
+  type ProxySettingsResponse,
   type ProxyStatusResponse,
   type SubscriptionSummary,
-} from './generated/proxyContract.ts';
+  type UpdateAdvancedConfigParams,
+  type UpdateSmartToggleParams,
+} from './types.ts';
 
 export const BASE_NODES: readonly ProxyNodeView[] = [
   { name: '东京 IEPL-01', protocol: 'VLESS', delayMs: 46, alive: true },
@@ -149,4 +152,108 @@ export function syntheticDelayForNode(name: string, tick: number): number {
   if (name.includes('圣何塞')) return 360 + (hash % 70);
   if (name.includes('新加坡')) return 165 + (hash % 60);
   return 32 + (hash % 55);
+}
+
+export function createInitialMockSettings(): ProxySettingsResponse {
+  return {
+    advanced: {
+      ipv6: true,
+      tunStack: 'gvisor',
+      unifiedDelay: true,
+      tcpConcurrent: true,
+      dnsEnhancedMode: 'fake-ip',
+      sniffEnabled: false,
+      allowLan: false,
+      logLevel: 'warning',
+      mixedPort: PROXY_DEFAULTS.DEFAULT_MIXED_PORT,
+    },
+    smartToggle: {
+      enabled: false,
+      trustedSsids: ['HomeWifi-5G'],
+      probeOpenclash: true,
+      openclashPort: PROXY_DEFAULTS.DEFAULT_OPENCLASH_PORT,
+      autoDisableOnLan: true,
+      autoEnableOutsideLan: true,
+    },
+    smartState: {
+      environment: 'external',
+      currentSsid: 'Cafe-Guest',
+      autoPaused: false,
+      reason: 'External network detected',
+    },
+  };
+}
+
+export function cloneSettings(settings: ProxySettingsResponse): ProxySettingsResponse {
+  return {
+    advanced: { ...settings.advanced },
+    smartToggle: {
+      ...settings.smartToggle,
+      trustedSsids: [...settings.smartToggle.trustedSsids],
+    },
+    smartState: {
+      environment: settings.smartState.environment,
+      autoPaused: settings.smartState.autoPaused,
+      ...(settings.smartState.currentSsid !== undefined
+        ? { currentSsid: settings.smartState.currentSsid }
+        : {}),
+      ...(settings.smartState.reason !== undefined ? { reason: settings.smartState.reason } : {}),
+    },
+  };
+}
+
+export function applyMockAdvancedConfig(
+  settings: ProxySettingsResponse,
+  patch: UpdateAdvancedConfigParams | undefined,
+): void {
+  if (!patch) return;
+  if (typeof patch.ipv6 === 'boolean') settings.advanced.ipv6 = patch.ipv6;
+  if (patch.tunStack) settings.advanced.tunStack = patch.tunStack;
+  if (typeof patch.unifiedDelay === 'boolean') settings.advanced.unifiedDelay = patch.unifiedDelay;
+  if (typeof patch.tcpConcurrent === 'boolean') {
+    settings.advanced.tcpConcurrent = patch.tcpConcurrent;
+  }
+  if (patch.dnsEnhancedMode) settings.advanced.dnsEnhancedMode = patch.dnsEnhancedMode;
+  if (typeof patch.sniffEnabled === 'boolean') settings.advanced.sniffEnabled = patch.sniffEnabled;
+  if (typeof patch.allowLan === 'boolean') settings.advanced.allowLan = patch.allowLan;
+  if (patch.logLevel) settings.advanced.logLevel = patch.logLevel;
+  if (typeof patch.mixedPort === 'number' && Number.isFinite(patch.mixedPort)) {
+    const port = Math.round(patch.mixedPort);
+    settings.advanced.mixedPort =
+      port === 0 ? PROXY_DEFAULTS.DEFAULT_MIXED_PORT : Math.min(65535, Math.max(1024, port));
+  }
+}
+
+export function applyMockSmartToggle(
+  settings: ProxySettingsResponse,
+  patch: UpdateSmartToggleParams | undefined,
+): void {
+  if (!patch) return;
+  if (typeof patch.enabled === 'boolean') settings.smartToggle.enabled = patch.enabled;
+  if (Array.isArray(patch.trustedSsids)) {
+    const seen = new Set<string>();
+    const cleaned: string[] = [];
+    for (const raw of patch.trustedSsids) {
+      const trimmed = String(raw).trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        cleaned.push(trimmed);
+      }
+    }
+    settings.smartToggle.trustedSsids = cleaned;
+  }
+  if (typeof patch.probeOpenclash === 'boolean') {
+    settings.smartToggle.probeOpenclash = patch.probeOpenclash;
+  }
+  if (typeof patch.openclashPort === 'number' && Number.isFinite(patch.openclashPort)) {
+    const port = Math.round(patch.openclashPort);
+    settings.smartToggle.openclashPort =
+      port < 1 ? PROXY_DEFAULTS.DEFAULT_OPENCLASH_PORT : Math.min(65535, port);
+  }
+  if (typeof patch.autoDisableOnLan === 'boolean') {
+    settings.smartToggle.autoDisableOnLan = patch.autoDisableOnLan;
+  }
+  if (typeof patch.autoEnableOutsideLan === 'boolean') {
+    settings.smartToggle.autoEnableOutsideLan = patch.autoEnableOutsideLan;
+  }
 }

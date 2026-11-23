@@ -3,6 +3,7 @@
 use serde_yaml_ng::{Mapping, Value};
 
 use super::{ProxySynthesisOptions, ykey, ystr, ystr_seq};
+use crate::types::DnsEnhancedMode;
 
 pub(super) const DEFAULT_PLAIN_NAMESERVERS: &[&str] = &["223.5.5.5", "119.29.29.29"];
 pub(super) const DEFAULT_FALLBACK_NAMESERVERS: &[&str] =
@@ -59,6 +60,15 @@ pub(super) fn apply_dns_block(root: &mut Mapping, synthesis: &ProxySynthesisOpti
         existing_dns.insert(ykey("enable"), Value::Bool(true));
         existing_dns.insert(ykey("listen"), ystr(&synthesis.dns_listen));
         existing_dns.insert(ykey("ipv6"), Value::Bool(synthesis.ipv6));
+        existing_dns.insert(
+            ykey("enhanced-mode"),
+            ystr(synthesis.dns_enhanced_mode.as_mihomo_str()),
+        );
+        if synthesis.dns_enhanced_mode == DnsEnhancedMode::FakeIp
+            && !existing_dns.contains_key(ykey("fake-ip-range"))
+        {
+            existing_dns.insert(ykey("fake-ip-range"), ystr(&synthesis.fake_ip_range));
+        }
         sanitize_dns_list(
             existing_dns,
             "default-nameserver",
@@ -90,8 +100,13 @@ pub(super) fn apply_dns_block(root: &mut Mapping, synthesis: &ProxySynthesisOpti
     dns.insert(ykey("enable"), Value::Bool(true));
     dns.insert(ykey("listen"), ystr(&synthesis.dns_listen));
     dns.insert(ykey("ipv6"), Value::Bool(synthesis.ipv6));
-    dns.insert(ykey("enhanced-mode"), ystr("fake-ip"));
-    dns.insert(ykey("fake-ip-range"), ystr(&synthesis.fake_ip_range));
+    dns.insert(
+        ykey("enhanced-mode"),
+        ystr(synthesis.dns_enhanced_mode.as_mihomo_str()),
+    );
+    if synthesis.dns_enhanced_mode == DnsEnhancedMode::FakeIp {
+        dns.insert(ykey("fake-ip-range"), ystr(&synthesis.fake_ip_range));
+    }
     dns.insert(
         ykey("default-nameserver"),
         ystr_seq(&synthesis.default_nameservers),

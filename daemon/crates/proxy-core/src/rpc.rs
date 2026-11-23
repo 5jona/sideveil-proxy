@@ -10,3 +10,6 @@ pub use crate::generated::models::{
     SubscriptionImportResponse, SubscriptionListResponse, SubscriptionRefreshResponse,
     TestDelayParams, TestDelayResponse, TestGroupDelayParams, TestGroupDelayResponse,
 };
+pub use crate::generated::settings::{
+    ProxySettingsResponse, UpdateAdvancedConfigParams, UpdateSmartToggleParams,
+};

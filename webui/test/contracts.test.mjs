@@ -123,6 +123,37 @@ test('mockProxyBridge live outputs conform to generated JSON Schema for all 15 R
     invoke(PROXY_METHODS.PROXY_ROLLBACK_NETWORK),
     'proxy.rollbackNetwork',
   );
+  assertMatchesDef(
+    'ProxySettingsResponse',
+    invoke(PROXY_METHODS.PROXY_GET_SETTINGS),
+    'proxy.getSettings',
+  );
+  assertMatchesDef(
+    'ProxySettingsResponse',
+    invoke(PROXY_METHODS.PROXY_UPDATE_ADVANCED_CONFIG, {
+      tunStack: 'mixed',
+      dnsEnhancedMode: 'redir-host',
+      sniffEnabled: true,
+      allowLan: true,
+      mixedPort: 7895,
+    }),
+    'proxy.updateAdvancedConfig',
+  );
+  assertMatchesDef(
+    'ProxySettingsResponse',
+    invoke(PROXY_METHODS.PROXY_UPDATE_SMART_TOGGLE, {
+      enabled: true,
+      trustedSsids: ['HomeWifi-5G', 'Cafe-Guest'],
+      probeOpenclash: true,
+      openclashPort: 9090,
+    }),
+    'proxy.updateSmartToggle',
+  );
+  assertMatchesDef(
+    'ProxySettingsResponse',
+    invoke(PROXY_METHODS.PROXY_EVALUATE_SMART_TOGGLE),
+    'proxy.evaluateSmartToggle',
+  );
 });
 
 test('PLUGIN_ID and version stay aligned across contracts, manifests, module.prop, webui, and Rust', () => {

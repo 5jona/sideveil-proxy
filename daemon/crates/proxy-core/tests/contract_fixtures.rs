@@ -5,10 +5,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use proxy_core::rpc::{
-    NodesListResponse, SelectNodeResponse, SubscriptionImportResponse, SubscriptionListResponse,
-    SubscriptionRefreshResponse, TestDelayResponse, TestGroupDelayResponse,
+    NodesListResponse, ProxySettingsResponse, SelectNodeResponse, SubscriptionImportResponse,
+    SubscriptionListResponse, SubscriptionRefreshResponse, TestDelayResponse,
+    TestGroupDelayResponse,
 };
-use proxy_core::types::{ProxyRunState, ProxyStatusResponse};
+use proxy_core::types::{
+    ProxyAdvancedConfig, ProxyRunState, ProxyStatusResponse, SmartNetworkEnv,
+    SmartToggleRuntimeState,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -78,6 +82,22 @@ fn golden_positive_fixtures_round_trip_losslessly() {
         assert_round_trip("TestGroupDelayResponse.mixed.json");
     assert_eq!(group_delay.delays.get("Node-Alpha-01"), Some(&Some(42)));
     assert_eq!(group_delay.delays.get("Node-Beta-02"), Some(&None));
+
+    let default_settings: ProxySettingsResponse =
+        assert_round_trip("ProxySettingsResponse.default.json");
+    assert_eq!(default_settings.advanced, ProxyAdvancedConfig::default());
+    assert_eq!(
+        default_settings.smart_state.environment,
+        SmartNetworkEnv::Unknown
+    );
+
+    let openclash_settings: ProxySettingsResponse =
+        assert_round_trip("ProxySettingsResponse.openclash.json");
+    assert_eq!(
+        openclash_settings.smart_state.environment,
+        SmartNetworkEnv::Openclash
+    );
+    assert!(openclash_settings.smart_state.auto_paused);
 }
 
 #[test]
@@ -93,6 +113,12 @@ fn golden_invalid_fixtures_are_rejected_by_serde() {
         }),
         ("invalid-nodes-missing-groups.json", |v: Value| {
             serde_json::from_value::<NodesListResponse>(v).is_err()
+        }),
+        ("invalid-settings-bad-stack.json", |v: Value| {
+            serde_json::from_value::<ProxyAdvancedConfig>(v).is_err()
+        }),
+        ("invalid-settings-bad-env.json", |v: Value| {
+            serde_json::from_value::<SmartToggleRuntimeState>(v).is_err()
         }),
     ] {
         let wrapper: Value = serde_json::from_str(&read_fixture(file)).expect("wrapper json");

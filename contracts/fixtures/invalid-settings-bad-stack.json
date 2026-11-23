@@ -1,0 +1,15 @@
+{
+  "$def": "ProxyAdvancedConfig",
+  "invalid": true,
+  "data": {
+    "ipv6": true,
+    "tunStack": "invalid-stack",
+    "unifiedDelay": true,
+    "tcpConcurrent": true,
+    "dnsEnhancedMode": "fake-ip",
+    "sniffEnabled": false,
+    "allowLan": false,
+    "logLevel": "warning",
+    "mixedPort": 7890
+  }
+}
