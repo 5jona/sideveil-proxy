@@ -1,6 +1,7 @@
 import type { PluginManifest } from '@pochita/sideveil-sdk';
+import { PROXY_DEFAULTS } from './generated/proxyContract.ts';
 
-export const PROXY_PLUGIN_ID = 'sideveil.proxy';
+export const PROXY_PLUGIN_ID = PROXY_DEFAULTS.PLUGIN_ID;
 
 export const PROXY_PLUGIN_MANIFEST: PluginManifest = {
   id: PROXY_PLUGIN_ID,

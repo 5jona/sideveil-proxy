@@ -66,18 +66,21 @@ export function patchSelectedNode(
 export function patchNodeDelay(
   groups: ProxyGroupView[],
   nodeName: string,
-  delayMs: number | null,
+  delayMs: number | null | undefined,
   alive: boolean,
 ): ProxyGroupView[] {
+  const normalizedDelay = delayMs ?? undefined;
   let groupsChanged = false;
   const nextGroups = groups.map((group) => {
     let nodesChanged = false;
     const nextNodes = group.nodes.map((node) => {
-      if (node.name !== nodeName || (node.delayMs === delayMs && node.alive === alive)) {
+      if (node.name !== nodeName || (node.delayMs === normalizedDelay && node.alive === alive)) {
         return node;
       }
       nodesChanged = true;
-      return { ...node, delayMs, alive };
+      return normalizedDelay === undefined
+        ? { name: node.name, protocol: node.protocol, alive }
+        : { ...node, delayMs: normalizedDelay, alive };
     });
     if (!nodesChanged) return group;
     groupsChanged = true;
@@ -138,17 +141,19 @@ export function patchGroupDelays(
         const validDelay =
           typeof rawDelay === 'number' && Number.isFinite(rawDelay) && rawDelay > 0
             ? rawDelay
-            : null;
-        const alive = validDelay !== null;
+            : undefined;
+        const alive = validDelay !== undefined;
         if (node.delayMs === validDelay && node.alive === alive) {
           return node;
         }
         nodesChanged = true;
-        return { ...node, delayMs: validDelay, alive };
+        return validDelay === undefined
+          ? { name: node.name, protocol: node.protocol, alive }
+          : { ...node, delayMs: validDelay, alive };
       }
-      if (timedOutLeafNames.has(node.name) && (node.delayMs !== null || node.alive)) {
+      if (timedOutLeafNames.has(node.name) && (node.delayMs != null || node.alive)) {
         nodesChanged = true;
-        return { ...node, delayMs: null, alive: false };
+        return { name: node.name, protocol: node.protocol, alive: false };
       }
       return node;
     });
@@ -160,7 +165,7 @@ export function patchGroupDelays(
 }
 
 function sortableDelayValue(node: ProxyNodeView): number {
-  if (!node.alive || node.delayMs === null || !Number.isFinite(node.delayMs) || node.delayMs <= 0) {
+  if (!node.alive || node.delayMs == null || !Number.isFinite(node.delayMs) || node.delayMs <= 0) {
     return Number.POSITIVE_INFINITY;
   }
   return node.delayMs;

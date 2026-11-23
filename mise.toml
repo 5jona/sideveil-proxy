@@ -13,6 +13,14 @@ dir = "{{config_root}}"
 description = "Build Rust proxy daemon, prepare Mihomo binary, build WebUI bundle, and package KernelSU zip"
 run = "bash build.sh"
 
+[tasks."contracts:gen"]
+description = "Regenerate Rust, TypeScript, and JSON Schema contract artifacts from contracts/proxy.contract.json"
+run = "node ../../../pochita-webui-kit/packages/contracts-gen/src/cli.mjs generate contracts/proxy.contract.json"
+
+[tasks."contracts:check"]
+description = "Verify generated contract artifacts have no drift and all golden fixtures match JSON Schema"
+run = "node ../../../pochita-webui-kit/packages/contracts-gen/src/cli.mjs check contracts/proxy.contract.json && node ../../../pochita-webui-kit/packages/contracts-gen/src/cli.mjs validate-fixtures contracts/schemas/proxy.schema.json contracts/fixtures"
+
 [tasks."daemon:check"]
 description = "Run cargo fmt check, clippy with warnings denied, and unit tests across daemon workspace"
 dir = "{{config_root}}/daemon"
@@ -39,8 +47,8 @@ dir = "{{config_root}}/webui"
 run = "pnpm format"
 
 [tasks.check]
-description = "Run all daemon and WebUI quality gates"
-run = "mise run daemon:check && mise run webui:check"
+description = "Run contract drift checks, daemon checks, and WebUI quality gates"
+run = "mise run contracts:check && mise run daemon:check && mise run webui:check"
 
 [tasks.clean]
 description = "Clean daemon, WebUI, cache, and packaging artifacts"

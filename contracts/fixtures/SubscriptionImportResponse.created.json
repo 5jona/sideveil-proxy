@@ -1,0 +1,12 @@
+{
+  "subscription": {
+    "id": "sub-1700000002-2",
+    "name": "Imported Profile",
+    "displayUrl": "https://sub.example.invalid",
+    "hasRemoteUrl": true,
+    "nodeCount": 3,
+    "groupCount": 2,
+    "updatedAtMs": 1700000002000
+  },
+  "activeId": "sub-1700000002-2"
+}

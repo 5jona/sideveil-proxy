@@ -32,7 +32,7 @@ export function StatusBarCard({
   onToggleEnabled,
   onChangeProxyMode,
 }: StatusBarCardProps) {
-  const effectiveHasSubscription = hasSubscription ?? status.activeSubscriptionId !== null;
+  const effectiveHasSubscription = hasSubscription ?? status.activeSubscriptionId != null;
   const statusBadge = !status.coreAvailable
     ? { label: '内核未就绪', variant: 'warning' as const, pulse: false }
     : status.running

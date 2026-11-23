@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::DEFAULT_MIXED_PORT;
 use crate::subscription::redact_url;
 use crate::types::{ProxyMode, RoutingMode, SubscriptionSummary, SubscriptionUserInfo};
+use crate::{DEFAULT_AUTO_UPDATE_HOURS, DEFAULT_MIXED_PORT};
 
 const STATE_FILE_NAME: &str = "state.json";
 const SUBSCRIPTIONS_DIR_NAME: &str = "subscriptions";
@@ -76,7 +76,7 @@ impl Default for PersistedState {
             proxy_mode: ProxyMode::Rule,
             routing_mode: RoutingMode::Tun,
             mixed_port: DEFAULT_MIXED_PORT,
-            auto_update_hours: 24,
+            auto_update_hours: DEFAULT_AUTO_UPDATE_HOURS,
             active_subscription_id: None,
             subscriptions: Vec::new(),
             selected_nodes: BTreeMap::new(),

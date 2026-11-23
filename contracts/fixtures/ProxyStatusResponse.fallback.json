@@ -1,0 +1,12 @@
+{
+  "running": true,
+  "coreAvailable": true,
+  "coreVersion": "mihomo-1.19.3 (android-arm64)",
+  "proxyMode": "global",
+  "routingMode": "local",
+  "activeSubscriptionId": "sub-1700000000-0",
+  "lastError": "TUN rollback -> local fallback: canary timeout",
+  "fallbackActive": true,
+  "mixedPort": 7890,
+  "autoUpdateHours": 12
+}

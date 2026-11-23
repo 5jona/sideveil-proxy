@@ -1,0 +1,286 @@
+{
+  "schemaVersion": 1,
+  "name": "sideveil-proxy",
+  "description": "Single source of truth for SideVeil Proxy JSON-RPC 2.0 contracts, events, and wire DTOs.",
+  "constants": {
+    "defaults": {
+      "doc": "Shared plugin identity and default runtime parameters.",
+      "rustMod": "defaults",
+      "tsName": "PROXY_DEFAULTS",
+      "items": {
+        "PLUGIN_ID": { "value": "sideveil.proxy", "type": "string" },
+        "DEFAULT_MIXED_PORT": { "value": 7890, "type": "u16" },
+        "DEFAULT_CONTROLLER_PORT": { "value": 19090, "type": "u16" },
+        "DEFAULT_AUTO_UPDATE_HOURS": { "value": 24, "type": "u32" },
+        "DEFAULT_DELAY_TEST_URL": { "value": "http://www.gstatic.com/generate_204", "type": "string" },
+        "DEFAULT_DELAY_TIMEOUT_MS": { "value": 3000, "type": "u32" }
+      }
+    },
+    "errorCodes": {
+      "doc": "Shared JSON-RPC 2.0 and SideVeil Proxy domain error codes.",
+      "rustMod": "error_codes",
+      "tsName": "PROXY_ERROR_CODES",
+      "items": {
+        "METHOD_NOT_FOUND": { "value": -32601, "type": "i32" },
+        "INVALID_PARAMS": { "value": -32602, "type": "i32" },
+        "INTERNAL_ERROR": { "value": -32000, "type": "i32" },
+        "SUBSCRIPTION_INVALID": { "value": -32001, "type": "i32" },
+        "SUBSCRIPTION_NOT_FOUND": { "value": -32002, "type": "i32" },
+        "SUBSCRIPTION_FETCH_FAILED": { "value": -32003, "type": "i32" },
+        "NO_ACTIVE_SUBSCRIPTION": { "value": -32004, "type": "i32" },
+        "CORE_UNAVAILABLE": { "value": -32005, "type": "i32" },
+        "CORE_NOT_RUNNING": { "value": -32006, "type": "i32" },
+        "CORE_START_FAILED": { "value": -32007, "type": "i32" },
+        "MIHOMO_API_ERROR": { "value": -32008, "type": "i32" },
+        "STATE_IO_ERROR": { "value": -32009, "type": "i32" }
+      }
+    }
+  },
+  "enums": {
+    "ProxyMode": {
+      "doc": "ClashMeta (Mihomo) traffic routing mode.",
+      "renameAll": "camelCase",
+      "variants": [{ "name": "Rule" }, { "name": "Global" }, { "name": "Direct" }]
+    },
+    "RoutingMode": {
+      "doc": "Android traffic capture mode.",
+      "renameAll": "camelCase",
+      "variants": [{ "name": "Tun" }, { "name": "Local" }]
+    },
+    "ProxyRunState": {
+      "doc": "High-level proxy lifecycle state.",
+      "renameAll": "camelCase",
+      "variants": [{ "name": "Stopped" }, { "name": "Running" }, { "name": "Fallback" }]
+    }
+  },
+  "structs": {
+    "SubscriptionUserInfo": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Default", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "upload_bytes", "type": "u64" },
+        { "name": "download_bytes", "type": "u64" },
+        { "name": "total_bytes", "type": "u64" },
+        { "name": "expire_epoch_secs", "type": "u64", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "SubscriptionSummary": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "name", "type": "string" },
+        { "name": "display_url", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "has_remote_url", "type": "bool" },
+        { "name": "node_count", "type": "usize" },
+        { "name": "group_count", "type": "usize" },
+        { "name": "updated_at_ms", "type": "u64" },
+        { "name": "user_info", "type": { "ref": "SubscriptionUserInfo" }, "optional": true, "skipSerializingIfNone": true },
+        { "name": "last_error", "type": "string", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "ProxyNodeView": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "name", "type": "string" },
+        { "name": "protocol", "type": "string" },
+        { "name": "delay_ms", "type": "u32", "optional": true, "skipSerializingIfNone": true },
+        { "name": "alive", "type": "bool" }
+      ]
+    },
+    "ProxyGroupView": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "name", "type": "string" },
+        { "name": "group_type", "type": "string" },
+        { "name": "selected", "type": "string" },
+        { "name": "selectable", "type": "bool" },
+        { "name": "nodes", "type": { "list": { "ref": "ProxyNodeView" } } }
+      ]
+    },
+    "ProxyStatusResponse": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "running", "type": "bool" },
+        { "name": "core_available", "type": "bool" },
+        { "name": "core_version", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "proxy_mode", "type": { "ref": "ProxyMode" } },
+        { "name": "routing_mode", "type": { "ref": "RoutingMode" } },
+        { "name": "active_subscription_id", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "last_error", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "fallback_active", "type": "bool" },
+        { "name": "mixed_port", "type": "u16" },
+        { "name": "auto_update_hours", "type": "u32" }
+      ]
+    },
+    "SetEnabledParams": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [{ "name": "enabled", "type": "bool" }]
+    },
+    "SetModeParams": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [{ "name": "mode", "type": { "ref": "ProxyMode" } }]
+    },
+    "SetRoutingModeParams": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [{ "name": "routing_mode", "type": { "ref": "RoutingMode" } }]
+    },
+    "SetAutoUpdateParams": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [{ "name": "hours", "type": "u32" }]
+    },
+    "SubscriptionListResponse": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "subscriptions", "type": { "list": { "ref": "SubscriptionSummary" } } },
+        { "name": "active_id", "type": "string", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "SubscriptionImportParams": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "name", "type": "string" },
+        { "name": "url", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "raw_yaml", "type": "string", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "SubscriptionImportResponse": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "subscription", "type": { "ref": "SubscriptionSummary" } },
+        { "name": "active_id", "type": "string", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "SubscriptionIdParams": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [{ "name": "id", "type": "string" }]
+    },
+    "SubscriptionRefreshResponse": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [{ "name": "subscription", "type": { "ref": "SubscriptionSummary" } }]
+    },
+    "NodesListResponse": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "groups", "type": { "list": { "ref": "ProxyGroupView" } } },
+        { "name": "live", "type": "bool", "default": true },
+        { "name": "updated_at_ms", "type": "u64" }
+      ]
+    },
+    "SelectNodeParams": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "group", "type": "string" },
+        { "name": "node", "type": "string" }
+      ]
+    },
+    "SelectNodeResponse": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "group", "type": "string" },
+        { "name": "selected", "type": "string" }
+      ]
+    },
+    "TestDelayParams": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "node", "type": "string" },
+        { "name": "url", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "timeout_ms", "type": "u32", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "TestDelayResponse": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "node", "type": "string" },
+        { "name": "delay_ms", "type": "u32", "optional": true, "skipSerializingIfNone": true },
+        { "name": "error", "type": "string", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "TestGroupDelayParams": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "group", "type": "string" },
+        { "name": "url", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "timeout_ms", "type": "u32", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "TestGroupDelayResponse": {
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "group", "type": "string" },
+        { "name": "delays", "type": { "map": ["string", { "optional": "u32" }] } }
+      ]
+    }
+  },
+  "rpcs": {
+    "PROXY_GET_STATUS": { "method": "proxy.getStatus", "params": null, "result": { "ref": "ProxyStatusResponse" } },
+    "PROXY_SET_ENABLED": { "method": "proxy.setEnabled", "params": { "ref": "SetEnabledParams" }, "result": { "ref": "ProxyStatusResponse" } },
+    "PROXY_SET_MODE": { "method": "proxy.setMode", "params": { "ref": "SetModeParams" }, "result": { "ref": "ProxyStatusResponse" } },
+    "PROXY_SET_ROUTING_MODE": { "method": "proxy.setRoutingMode", "params": { "ref": "SetRoutingModeParams" }, "result": { "ref": "ProxyStatusResponse" } },
+    "PROXY_SET_AUTO_UPDATE": { "method": "proxy.setAutoUpdate", "params": { "ref": "SetAutoUpdateParams" }, "result": { "ref": "ProxyStatusResponse" } },
+    "PROXY_ROLLBACK_NETWORK": { "method": "proxy.rollbackNetwork", "params": null, "result": { "ref": "ProxyStatusResponse" } },
+    "SUBSCRIPTION_LIST": { "method": "subscription.list", "params": null, "result": { "ref": "SubscriptionListResponse" } },
+    "SUBSCRIPTION_IMPORT": { "method": "subscription.import", "params": { "ref": "SubscriptionImportParams" }, "result": { "ref": "SubscriptionImportResponse" } },
+    "SUBSCRIPTION_REFRESH": { "method": "subscription.refresh", "params": { "ref": "SubscriptionIdParams" }, "result": { "ref": "SubscriptionRefreshResponse" } },
+    "SUBSCRIPTION_SELECT": { "method": "subscription.select", "params": { "ref": "SubscriptionIdParams" }, "result": { "ref": "ProxyStatusResponse" } },
+    "SUBSCRIPTION_DELETE": { "method": "subscription.delete", "params": { "ref": "SubscriptionIdParams" }, "result": { "ref": "SubscriptionListResponse" } },
+    "NODES_LIST": { "method": "nodes.list", "params": null, "result": { "ref": "NodesListResponse" } },
+    "NODES_SELECT": { "method": "nodes.select", "params": { "ref": "SelectNodeParams" }, "result": { "ref": "SelectNodeResponse" } },
+    "NODES_TEST_DELAY": { "method": "nodes.testDelay", "params": { "ref": "TestDelayParams" }, "result": { "ref": "TestDelayResponse" } },
+    "NODES_TEST_GROUP_DELAY": { "method": "nodes.testGroupDelay", "params": { "ref": "TestGroupDelayParams" }, "result": { "ref": "TestGroupDelayResponse" } }
+  },
+  "events": {
+    "STATUS_CHANGED": { "event": "proxy.statusChanged", "payload": { "ref": "ProxyStatusResponse" } },
+    "GROUPS_UPDATED": { "event": "proxy.groupsUpdated", "payload": { "ref": "NodesListResponse" } }
+  },
+  "outputs": [
+    {
+      "target": "rust",
+      "path": "../daemon/crates/proxy-core/src/generated/constants.rs",
+      "header": "Source: contracts/proxy.contract.json",
+      "rpcConstantsMod": "methods",
+      "eventConstantsMod": "events",
+      "include": { "constants": true, "rpcs": true, "events": true }
+    },
+    {
+      "target": "rust",
+      "path": "../daemon/crates/proxy-core/src/generated/models.rs",
+      "header": "Source: contracts/proxy.contract.json",
+      "include": { "enums": true, "structs": true }
+    },
+    {
+      "target": "ts",
+      "path": "../webui/src/generated/proxyContract.ts",
+      "header": "Source: contracts/proxy.contract.json",
+      "methodsConstName": "PROXY_METHODS",
+      "rpcMapName": "ProxyRpcMethodMap",
+      "eventsConstName": "PROXY_EVENTS",
+      "eventMapName": "ProxyEventPayloadMap"
+    },
+    {
+      "target": "jsonSchema",
+      "path": "./schemas/proxy.schema.json",
+      "title": "SideVeil Proxy Wire Contract Schema"
+    }
+  ]
+}

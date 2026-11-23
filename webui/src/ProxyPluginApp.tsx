@@ -119,7 +119,7 @@ function ProxyWorkbench() {
             <TabsContent value="subscriptions" className="mt-2.5">
               <SubscriptionsTab
                 subscriptions={ctrl.subscriptions}
-                activeId={ctrl.status.activeSubscriptionId}
+                activeId={ctrl.status.activeSubscriptionId ?? null}
                 autoUpdateHours={ctrl.status.autoUpdateHours}
                 refreshingId={ctrl.refreshingSubId}
                 importing={ctrl.importingSub}
