@@ -1,4 +1,9 @@
-import { usePluginEvent, usePluginRpc } from '@pochita/sideveil-sdk';
+import {
+  type RpcInvokeArgs,
+  type TypedPluginClientOptions,
+  usePluginEvent,
+  useTypedPluginClient,
+} from '@pochita/sideveil-sdk';
 import { useMemo } from 'react';
 import {
   PROXY_METHODS,
@@ -16,90 +21,51 @@ export function useTypedProxyEvent<E extends keyof ProxyEventPayloadMap>(
   usePluginEvent<ProxyEventPayloadMap[E]>(event, handler);
 }
 
-const LONG_RPC_OPTIONS = { timeoutMs: 25_000 } as const;
+const LONG_RPC_TIMEOUT_MS = 25_000;
 
-type ProxyRpcMethod = keyof ProxyRpcMethodMap;
-type ProxyRpcParams<M extends ProxyRpcMethod> = ProxyRpcMethodMap[M]['params'] extends void
-  ? undefined
-  : ProxyRpcMethodMap[M]['params'];
-
-function useTypedProxyRpc<M extends ProxyRpcMethod>(method: M, options?: { timeoutMs?: number }) {
-  return usePluginRpc<ProxyRpcParams<M>, ProxyRpcMethodMap[M]['result']>(method, options);
-}
+const PROXY_CLIENT_OPTIONS: TypedPluginClientOptions<ProxyRpcMethodMap> = {
+  methodTimeouts: {
+    [PROXY_METHODS.PROXY_SET_ENABLED]: LONG_RPC_TIMEOUT_MS,
+    [PROXY_METHODS.PROXY_SET_ROUTING_MODE]: LONG_RPC_TIMEOUT_MS,
+    [PROXY_METHODS.SUBSCRIPTION_IMPORT]: LONG_RPC_TIMEOUT_MS,
+    [PROXY_METHODS.SUBSCRIPTION_REFRESH]: LONG_RPC_TIMEOUT_MS,
+    [PROXY_METHODS.SUBSCRIPTION_SELECT]: LONG_RPC_TIMEOUT_MS,
+    [PROXY_METHODS.NODES_TEST_GROUP_DELAY]: LONG_RPC_TIMEOUT_MS,
+  },
+};
 
 /**
- * Typed JSON-RPC method invokers bound directly to generated {@link ProxyRpcMethodMap}.
- * Long-running lifecycle, subscription fetch, and group latency operations use a 25s timeout.
+ * Zero-re-render typed JSON-RPC method invokers backed by {@link useTypedPluginClient} and
+ * generated {@link ProxyRpcMethodMap}. Long-running lifecycle, subscription network I/O, and
+ * group latency probes use a 25s per-method timeout.
  */
 export function useProxyRpc() {
-  const { invoke: getStatus } = useTypedProxyRpc(PROXY_METHODS.PROXY_GET_STATUS);
-  const { invoke: setEnabled } = useTypedProxyRpc(
-    PROXY_METHODS.PROXY_SET_ENABLED,
-    LONG_RPC_OPTIONS,
-  );
-  const { invoke: setMode } = useTypedProxyRpc(PROXY_METHODS.PROXY_SET_MODE);
-  const { invoke: setRoutingMode } = useTypedProxyRpc(
-    PROXY_METHODS.PROXY_SET_ROUTING_MODE,
-    LONG_RPC_OPTIONS,
-  );
-  const { invoke: setAutoUpdate } = useTypedProxyRpc(PROXY_METHODS.PROXY_SET_AUTO_UPDATE);
-  const { invoke: rollbackNetwork } = useTypedProxyRpc(PROXY_METHODS.PROXY_ROLLBACK_NETWORK);
-  const { invoke: listSubscriptions } = useTypedProxyRpc(PROXY_METHODS.SUBSCRIPTION_LIST);
-  const { invoke: importSubscription } = useTypedProxyRpc(
-    PROXY_METHODS.SUBSCRIPTION_IMPORT,
-    LONG_RPC_OPTIONS,
-  );
-  const { invoke: refreshSubscription } = useTypedProxyRpc(
-    PROXY_METHODS.SUBSCRIPTION_REFRESH,
-    LONG_RPC_OPTIONS,
-  );
-  const { invoke: selectSubscription } = useTypedProxyRpc(
-    PROXY_METHODS.SUBSCRIPTION_SELECT,
-    LONG_RPC_OPTIONS,
-  );
-  const { invoke: deleteSubscription } = useTypedProxyRpc(PROXY_METHODS.SUBSCRIPTION_DELETE);
-  const { invoke: listNodes } = useTypedProxyRpc(PROXY_METHODS.NODES_LIST);
-  const { invoke: selectNode } = useTypedProxyRpc(PROXY_METHODS.NODES_SELECT);
-  const { invoke: testDelay } = useTypedProxyRpc(PROXY_METHODS.NODES_TEST_DELAY);
-  const { invoke: testGroupDelay } = useTypedProxyRpc(
-    PROXY_METHODS.NODES_TEST_GROUP_DELAY,
-    LONG_RPC_OPTIONS,
+  const client = useTypedPluginClient<ProxyRpcMethodMap, ProxyEventPayloadMap>(
+    PROXY_CLIENT_OPTIONS,
   );
 
-  return useMemo(
-    () => ({
-      getStatus,
-      setEnabled,
-      setMode,
-      setRoutingMode,
-      setAutoUpdate,
-      rollbackNetwork,
-      listSubscriptions,
-      importSubscription,
-      refreshSubscription,
-      selectSubscription,
-      deleteSubscription,
-      listNodes,
-      selectNode,
-      testDelay,
-      testGroupDelay,
-    }),
-    [
-      deleteSubscription,
-      getStatus,
-      importSubscription,
-      listNodes,
-      listSubscriptions,
-      refreshSubscription,
-      rollbackNetwork,
-      selectNode,
-      selectSubscription,
-      setAutoUpdate,
-      setEnabled,
-      setMode,
-      setRoutingMode,
-      testDelay,
-      testGroupDelay,
-    ],
-  );
+  return useMemo(() => {
+    const bind =
+      <M extends keyof ProxyRpcMethodMap>(method: M) =>
+      (...args: RpcInvokeArgs<ProxyRpcMethodMap[M]['params']>) =>
+        client.invoke(method, ...args);
+
+    return {
+      getStatus: bind(PROXY_METHODS.PROXY_GET_STATUS),
+      setEnabled: bind(PROXY_METHODS.PROXY_SET_ENABLED),
+      setMode: bind(PROXY_METHODS.PROXY_SET_MODE),
+      setRoutingMode: bind(PROXY_METHODS.PROXY_SET_ROUTING_MODE),
+      setAutoUpdate: bind(PROXY_METHODS.PROXY_SET_AUTO_UPDATE),
+      rollbackNetwork: bind(PROXY_METHODS.PROXY_ROLLBACK_NETWORK),
+      listSubscriptions: bind(PROXY_METHODS.SUBSCRIPTION_LIST),
+      importSubscription: bind(PROXY_METHODS.SUBSCRIPTION_IMPORT),
+      refreshSubscription: bind(PROXY_METHODS.SUBSCRIPTION_REFRESH),
+      selectSubscription: bind(PROXY_METHODS.SUBSCRIPTION_SELECT),
+      deleteSubscription: bind(PROXY_METHODS.SUBSCRIPTION_DELETE),
+      listNodes: bind(PROXY_METHODS.NODES_LIST),
+      selectNode: bind(PROXY_METHODS.NODES_SELECT),
+      testDelay: bind(PROXY_METHODS.NODES_TEST_DELAY),
+      testGroupDelay: bind(PROXY_METHODS.NODES_TEST_GROUP_DELAY),
+    };
+  }, [client]);
 }

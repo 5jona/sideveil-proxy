@@ -22,10 +22,10 @@ export interface SubscriptionActionDeps {
   commitStatus: (next: ProxyStatusResponse) => void;
   patchActiveSubscriptionId: (activeId: string | undefined) => void;
   refreshAll: (silent?: boolean) => Promise<void>;
-  importSubscription: (params?: SubscriptionImportParams) => Promise<SubscriptionImportResponse>;
-  selectSubscription: (params?: SubscriptionIdParams) => Promise<ProxyStatusResponse>;
-  refreshSubscription: (params?: SubscriptionIdParams) => Promise<SubscriptionRefreshResponse>;
-  deleteSubscription: (params?: SubscriptionIdParams) => Promise<SubscriptionListResponse>;
+  importSubscription: (params: SubscriptionImportParams) => Promise<SubscriptionImportResponse>;
+  selectSubscription: (params: SubscriptionIdParams) => Promise<ProxyStatusResponse>;
+  refreshSubscription: (params: SubscriptionIdParams) => Promise<SubscriptionRefreshResponse>;
+  deleteSubscription: (params: SubscriptionIdParams) => Promise<SubscriptionListResponse>;
 }
 
 /**
