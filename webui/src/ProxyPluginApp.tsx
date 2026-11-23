@@ -110,6 +110,8 @@ function ProxyWorkbench() {
                 live={ctrl.nodesLive}
                 busy={ctrl.busy}
                 selectedGroupName={ctrl.selectedGroupName}
+                sortByDelay={ctrl.sortByDelay}
+                onToggleSortByDelay={ctrl.handleToggleSortByDelay}
                 testingNode={ctrl.testingNode}
                 testingNodes={ctrl.testingNodes}
                 testingGroup={ctrl.testingGroup}
@@ -141,8 +143,15 @@ function ProxyWorkbench() {
             <TabsContent value="settings" className="mt-2.5">
               <SettingsTab
                 status={ctrl.status}
+                settings={ctrl.settings}
                 busy={ctrl.busy}
+                savingAdvanced={ctrl.savingAdvanced}
+                savingSmartToggle={ctrl.savingSmartToggle}
+                evaluatingSmart={ctrl.evaluatingSmart}
                 onChangeRoutingMode={ctrl.handleChangeRoutingMode}
+                onUpdateAdvancedConfig={ctrl.handleUpdateAdvancedConfig}
+                onUpdateSmartToggle={ctrl.handleUpdateSmartToggle}
+                onEvaluateSmartToggle={ctrl.handleEvaluateSmartToggle}
                 onRollbackNetwork={ctrl.handleRollbackNetwork}
               />
             </TabsContent>

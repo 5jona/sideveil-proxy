@@ -38,6 +38,8 @@ export interface NodesTabProps {
   live: boolean;
   busy?: boolean;
   selectedGroupName: string | null;
+  sortByDelay?: boolean;
+  onToggleSortByDelay?: () => void;
   testingNode?: string | null;
   testingNodes?: ReadonlySet<string>;
   testingGroup: string | null;
@@ -59,6 +61,8 @@ export function NodesTab({
   live,
   busy = false,
   selectedGroupName,
+  sortByDelay: controlledSortByDelay,
+  onToggleSortByDelay,
   testingNode,
   testingNodes,
   testingGroup,
@@ -69,7 +73,15 @@ export function NodesTab({
   onGoToImport,
   onStartProxy,
 }: NodesTabProps) {
-  const [sortByDelay, setSortByDelay] = useState(false);
+  const [localSortByDelay, setLocalSortByDelay] = useState(false);
+  const sortByDelay = controlledSortByDelay ?? localSortByDelay;
+  const handleToggleSort = () => {
+    if (onToggleSortByDelay) {
+      onToggleSortByDelay();
+    } else {
+      setLocalSortByDelay((prev) => !prev);
+    }
+  };
 
   const activeGroup = useMemo(() => {
     if (groups.length === 0) return null;
@@ -178,7 +190,7 @@ export function NodesTab({
                 variant={sortByDelay ? 'pill' : 'secondary'}
                 aria-pressed={sortByDelay}
                 aria-label={sortByDelay ? '恢复节点原序' : '按延迟从低到高排序'}
-                onClick={() => setSortByDelay((prev) => !prev)}
+                onClick={handleToggleSort}
               >
                 <ArrowUpDown className="size-3.5" />
                 <span>{sortByDelay ? '原序' : '按延迟'}</span>
