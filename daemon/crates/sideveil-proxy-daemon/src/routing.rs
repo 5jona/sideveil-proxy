@@ -24,27 +24,44 @@ use self::plan::{
     CmdSpec, IpFamily, build_apply_plan, build_route_flush_args, build_rule_del_args,
 };
 
+/// Android TUN interface name created by Mihomo.
 pub const TUN_DEVICE: &str = "sideveil-tun0";
+/// Dedicated Linux policy routing table ID isolated from Android `netd`.
 pub const ROUTE_TABLE: &str = "2024";
+/// `ip rule` preference priority ordered ahead of Android default rules.
 pub const RULE_PRIORITY: &str = "15000";
+/// High-bit fwmark value tagging packets routed into [`TUN_DEVICE`].
 pub const TUN_FWMARK_HEX: &str = "0x00400000";
+/// High-bit fwmark mask preserving Android `netd`'s low 20 bits (`0x000fffff`).
 pub const FWMARK_MASK_HEX: &str = "0xfff00000";
+/// Outbound socket fwmark applied by Mihomo to bypass TUN policy routing.
 pub const MIHOMO_BYPASS_MARK: u32 = 0x0020_0000;
+/// Hex string representation of [`MIHOMO_BYPASS_MARK`] for `iptables` matching.
 pub const MIHOMO_BYPASS_MARK_HEX: &str = "0x00200000";
 
 const CHAIN_OUT: &str = "SIDEVEIL_PROXY_OUT";
 const CHAIN_PRE: &str = "SIDEVEIL_PROXY_PRE";
 
+/// Errors raised while configuring or probing Android TUN policy routing.
 #[derive(Debug, Error)]
 pub enum RoutingError {
+    /// An `ip`, `iptables`, or `ip6tables` invocation exited with an error.
     #[error("routing command failed ({cmd}): {detail}")]
-    Command { cmd: String, detail: String },
+    Command {
+        /// Full command line that failed.
+        cmd: String,
+        /// Captured `stderr` or exit status description.
+        detail: String,
+    },
+    /// The expected TUN network interface did not appear before the readiness deadline.
     #[error("tun interface {0} did not appear in time")]
     TunTimeout(String),
+    /// Post-TUN canary TCP probe to the local mixed listener failed.
     #[error("canary health probe failed: {0}")]
     CanaryFailed(String),
 }
 
+/// Polls `ip link show dev <device>` until the TUN interface is visible or `timeout` elapses.
 pub async fn wait_for_tun_interface(device: &str, timeout: Duration) -> Result<(), RoutingError> {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
@@ -58,6 +75,8 @@ pub async fn wait_for_tun_interface(device: &str, timeout: Duration) -> Result<(
     }
 }
 
+/// Applies dual-stack TUN routing rules and `mangle` chains for `device`, rolling back
+/// automatically if any required IPv4 routing command fails.
 pub async fn apply_tun_routing(device: &str) -> Result<(), RoutingError> {
     // Always start from a clean slate to guarantee idempotency.
     rollback_tun_routing().await;

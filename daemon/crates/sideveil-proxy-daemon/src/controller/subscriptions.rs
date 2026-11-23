@@ -6,12 +6,9 @@ use std::sync::atomic::Ordering;
 use proxy_core::PLUGIN_ID;
 use proxy_core::rpc::{
     SubscriptionIdParams, SubscriptionImportParams, SubscriptionImportResponse,
-    SubscriptionListResponse, SubscriptionRefreshResponse,
+    SubscriptionRefreshResponse,
 };
-use proxy_core::state::{
-    StoredSubscription, due_for_auto_refresh, generate_subscription_id, remove_subscription_yaml,
-    save_state, save_subscription_yaml,
-};
+use proxy_core::state::{StoredSubscription, due_for_auto_refresh, generate_subscription_id};
 use proxy_core::subscription::parse_clash_yaml;
 use proxy_core::types::SubscriptionSummary;
 use serde_json::Value;
@@ -21,13 +18,13 @@ use super::{ProxyController, now_ms, parse_params, to_value};
 use crate::fetcher::fetch_subscription;
 
 impl ProxyController {
+    /// Refreshes all remote subscriptions that have reached their `auto_update_hours` threshold.
     pub(super) async fn refresh_due_subscriptions(self: &Arc<Self>) {
         let now = now_ms();
         let due_ids: Vec<String> = {
-            let guard = self.inner.lock().await;
-            let hours = guard.state.auto_update_hours;
-            guard
-                .state
+            let g = self.inner.lock().await;
+            let hours = g.state.auto_update_hours;
+            g.state
                 .subscriptions
                 .iter()
                 .filter(|s| due_for_auto_refresh(s, now, hours))
@@ -41,40 +38,29 @@ impl ProxyController {
         }
     }
 
+    /// Handles `subscription.list` by returning redacted summaries and the active subscription ID.
     pub(super) async fn rpc_list_subscriptions(&self) -> Value {
-        let guard = self.inner.lock().await;
-        let resp = SubscriptionListResponse {
-            subscriptions: guard
-                .state
-                .subscriptions
-                .iter()
-                .map(StoredSubscription::to_summary)
-                .collect(),
-            active_id: guard.state.active_subscription_id.clone(),
-        };
-        to_value(&resp)
+        to_value(&self.inner.lock().await.subscription_list_response())
     }
 
+    /// Handles `subscription.import` from either a remote HTTP(S) URL or raw ClashMeta YAML text.
     pub(super) async fn rpc_import_subscription(
         self: &Arc<Self>,
         params: Value,
     ) -> ControllerResult<Value> {
         let p: SubscriptionImportParams = parse_params(params)?;
-        let trimmed_name = p.name.trim();
-        if trimmed_name.is_empty() {
+        let name = p.name.trim();
+        if name.is_empty() {
             return Err(ControllerError::InvalidParams(
                 "subscription name is required".to_owned(),
             ));
         }
 
         let (raw_yaml, user_info, stored_url) =
-            if let Some(url) = p.url.filter(|u| !u.trim().is_empty()) {
-                let fetched = fetch_subscription(url.trim()).await?;
-                (
-                    fetched.raw_yaml,
-                    fetched.user_info,
-                    Some(url.trim().to_owned()),
-                )
+            if let Some(u) = p.url.filter(|u| !u.trim().is_empty()) {
+                let url = u.trim().to_owned();
+                let fetched = fetch_subscription(&url).await?;
+                (fetched.raw_yaml, fetched.user_info, Some(url))
             } else if let Some(yaml) = p.raw_yaml.filter(|y| !y.trim().is_empty()) {
                 (yaml, None, None)
             } else {
@@ -86,11 +72,11 @@ impl ProxyController {
         let parsed = parse_clash_yaml(&raw_yaml)?;
         let now = now_ms();
         let sub_id = generate_subscription_id(now, self.seq.fetch_add(1, Ordering::Relaxed));
-        save_subscription_yaml(&self.data_dir, &sub_id, &raw_yaml)?;
+        self.save_sub_yaml_async(sub_id.clone(), raw_yaml).await?;
 
         let entry = StoredSubscription {
             id: sub_id.clone(),
-            name: trimmed_name.to_owned(),
+            name: name.to_owned(),
             url: stored_url,
             node_count: parsed.node_count,
             group_count: parsed.group_count,
@@ -98,74 +84,68 @@ impl ProxyController {
             user_info,
             last_error: None,
         };
-        let summary = entry.to_summary();
-
-        let active_id = {
-            let mut guard = self.inner.lock().await;
-            guard.state.subscriptions.push(entry);
-            if guard.state.active_subscription_id.is_none() {
-                guard.state.active_subscription_id = Some(sub_id);
-            }
-            save_state(&self.data_dir, &guard.state)?;
-            guard.state.active_subscription_id.clone()
-        };
-
+        let subscription = entry.to_summary();
+        let s = self
+            .mutate_state(|g| {
+                g.state.subscriptions.push(entry);
+                if g.state.active_subscription_id.is_none() {
+                    g.state.active_subscription_id = Some(sub_id);
+                }
+            })
+            .await;
+        let active_id = s.active_subscription_id.clone();
+        self.persist_state(s).await?;
         self.emit_current_groups().await;
 
         Ok(to_value(&SubscriptionImportResponse {
-            subscription: summary,
+            subscription,
             active_id,
         }))
     }
 
+    /// Handles `subscription.refresh` for a single stored remote subscription ID.
     pub(super) async fn rpc_refresh_subscription(
         self: &Arc<Self>,
         params: Value,
     ) -> ControllerResult<Value> {
         let p: SubscriptionIdParams = parse_params(params)?;
-        let summary = self.refresh_subscription(&p.id).await?;
-        Ok(to_value(&SubscriptionRefreshResponse {
-            subscription: summary,
-        }))
+        let subscription = self.refresh_subscription(&p.id).await?;
+        Ok(to_value(&SubscriptionRefreshResponse { subscription }))
     }
 
+    /// Fetches, validates, persists, and hot-reloads (if active) a remote subscription by `id`.
     pub(super) async fn refresh_subscription(
         self: &Arc<Self>,
         id: &str,
     ) -> ControllerResult<SubscriptionSummary> {
-        let url = {
-            let guard = self.inner.lock().await;
-            let sub = guard
-                .state
-                .subscriptions
-                .iter()
-                .find(|s| s.id == id)
-                .ok_or(ControllerError::SubscriptionNotFound)?;
-            sub.url
-                .clone()
-                .ok_or(ControllerError::NoRemoteSubscriptionUrl)?
-        };
+        let url = self.inner.lock().await.remote_sub_url(id)?;
 
         let fetched = match fetch_subscription(&url).await {
             Ok(f) => f,
             Err(err) => {
-                let mut guard = self.inner.lock().await;
-                if let Some(sub) = guard.state.subscriptions.iter_mut().find(|s| s.id == id) {
-                    sub.last_error = Some(err.to_string());
-                    self.persist_state_logged(&guard.state, "refreshSubscription error");
-                }
+                let msg = err.to_string();
+                let s = self
+                    .mutate_state(|g| {
+                        if let Some(sub) = g.state.subscriptions.iter_mut().find(|s| s.id == id) {
+                            sub.last_error = Some(msg);
+                        }
+                    })
+                    .await;
+                self.persist_state_logged(s, "refreshSubscription error")
+                    .await;
                 return Err(ControllerError::SubscriptionFetch(err));
             }
         };
 
         let parsed = parse_clash_yaml(&fetched.raw_yaml)?;
-        save_subscription_yaml(&self.data_dir, id, &fetched.raw_yaml)?;
+        self.save_sub_yaml_async(id.to_owned(), fetched.raw_yaml)
+            .await?;
 
-        let (summary, is_active, running) = {
-            let mut guard = self.inner.lock().await;
-            let is_active = guard.state.active_subscription_id.as_deref() == Some(id);
-            let running = guard.proc.is_some();
-            let sub = guard
+        let (summary, is_active, running, s) = {
+            let mut g = self.inner.lock().await;
+            let is_active = g.state.active_subscription_id.as_deref() == Some(id);
+            let running = g.proc.is_some();
+            let sub = g
                 .state
                 .subscriptions
                 .iter_mut()
@@ -176,19 +156,17 @@ impl ProxyController {
             sub.updated_at_ms = now_ms();
             sub.user_info = fetched.user_info;
             sub.last_error = None;
-            let summary = sub.to_summary();
-            save_state(&self.data_dir, &guard.state)?;
-            (summary, is_active, running)
+            (sub.to_summary(), is_active, running, g.state.clone())
         };
+        self.persist_state(s).await?;
 
         if is_active && running {
             let life = self.lifecycle_lock.lock().await;
-            let still_active_running = {
-                let guard = self.inner.lock().await;
-                guard.state.active_subscription_id.as_deref() == Some(id) && guard.proc.is_some()
+            let still_active = {
+                let g = self.inner.lock().await;
+                g.state.active_subscription_id.as_deref() == Some(id) && g.proc.is_some()
             };
-            if still_active_running && let Err(err) = self.reload_active_config_locked(&life).await
-            {
+            if still_active && let Err(err) = self.reload_active_config_locked(&life).await {
                 eprintln!("[{PLUGIN_ID}] failed to reload config after refreshing {id}: {err}");
                 return Err(err);
             }
@@ -198,24 +176,25 @@ impl ProxyController {
         Ok(summary)
     }
 
+    /// Handles `subscription.select` by switching the active subscription and hot-reloading Mihomo.
     pub(super) async fn rpc_select_subscription(
         self: &Arc<Self>,
         params: Value,
     ) -> ControllerResult<Value> {
         let p: SubscriptionIdParams = parse_params(params)?;
         let life = self.lifecycle_lock.lock().await;
-        let was_running = {
-            let mut guard = self.inner.lock().await;
-            if !guard.state.subscriptions.iter().any(|s| s.id == p.id) {
+        let (s, was_running) = {
+            let mut g = self.inner.lock().await;
+            if !g.state.subscriptions.iter().any(|s| s.id == p.id) {
                 return Err(ControllerError::SubscriptionNotFound);
             }
-            if guard.state.active_subscription_id.as_deref() != Some(p.id.as_str()) {
-                guard.state.selected_nodes.clear();
+            if g.state.active_subscription_id.as_deref() != Some(p.id.as_str()) {
+                g.state.selected_nodes.clear();
             }
-            guard.state.active_subscription_id = Some(p.id);
-            save_state(&self.data_dir, &guard.state)?;
-            guard.proc.is_some()
+            g.state.active_subscription_id = Some(p.id);
+            (g.state.clone(), g.proc.is_some())
         };
+        self.persist_state(s).await?;
         if was_running {
             self.reload_active_config_locked(&life).await?;
         }
@@ -228,45 +207,38 @@ impl ProxyController {
         Ok(to_value(&status))
     }
 
+    /// Handles `subscription.delete` by removing the subscription, promoting the next available
+    /// profile (or stopping the core when none remain), and broadcasting updated state.
     pub(super) async fn rpc_delete_subscription(
         self: &Arc<Self>,
         params: Value,
     ) -> ControllerResult<Value> {
         let p: SubscriptionIdParams = parse_params(params)?;
         let life = self.lifecycle_lock.lock().await;
-        let (resp, deleted_active, was_running, has_next_active) = {
-            let mut guard = self.inner.lock().await;
-            let deleted_active =
-                guard.state.active_subscription_id.as_deref() == Some(p.id.as_str());
-            let was_running = guard.proc.is_some();
-            guard.state.subscriptions.retain(|s| s.id != p.id);
+        let (resp, deleted_active, was_running, has_next_active, s) = {
+            let mut g = self.inner.lock().await;
+            let deleted_active = g.state.active_subscription_id.as_deref() == Some(p.id.as_str());
+            let was_running = g.proc.is_some();
+            g.state.subscriptions.retain(|s| s.id != p.id);
             if deleted_active {
-                guard.state.selected_nodes.clear();
-                guard.state.active_subscription_id =
-                    guard.state.subscriptions.first().map(|s| s.id.clone());
-                if guard.state.active_subscription_id.is_none() {
-                    guard.state.enabled = false;
+                g.state.selected_nodes.clear();
+                g.state.active_subscription_id =
+                    g.state.subscriptions.first().map(|s| s.id.clone());
+                if g.state.active_subscription_id.is_none() {
+                    g.state.enabled = false;
                 }
             }
-            if let Err(err) = remove_subscription_yaml(&self.data_dir, &p.id) {
-                eprintln!(
-                    "[{PLUGIN_ID}] failed to remove YAML for subscription {}: {err}",
-                    p.id
-                );
-            }
-            save_state(&self.data_dir, &guard.state)?;
-            let has_next_active = guard.state.active_subscription_id.is_some();
-            let resp = SubscriptionListResponse {
-                subscriptions: guard
-                    .state
-                    .subscriptions
-                    .iter()
-                    .map(StoredSubscription::to_summary)
-                    .collect(),
-                active_id: guard.state.active_subscription_id.clone(),
-            };
-            (resp, deleted_active, was_running, has_next_active)
+            let has_next_active = g.state.active_subscription_id.is_some();
+            (
+                g.subscription_list_response(),
+                deleted_active,
+                was_running,
+                has_next_active,
+                g.state.clone(),
+            )
         };
+        self.remove_sub_yaml_logged(p.id).await;
+        self.persist_state(s).await?;
 
         let mut reload_emitted_groups = false;
         if deleted_active && was_running {
@@ -274,32 +246,29 @@ impl ProxyController {
                 match self.reload_active_config_locked(&life).await {
                     Ok(()) => reload_emitted_groups = true,
                     Err(err) => {
-                        eprintln!(
-                            "[{PLUGIN_ID}] failed to reload next active subscription after delete: {err}"
-                        );
+                        eprintln!("[{PLUGIN_ID}] failed to reload next active subscription: {err}");
                         self.stop_core_locked(&life).await;
-                        let mut guard = self.inner.lock().await;
-                        guard.state.enabled = false;
-                        guard.last_error = Some(err.to_string());
-                        self.persist_state_logged(
-                            &guard.state,
-                            "deleteSubscription reload fallback",
-                        );
+                        let msg = err.to_string();
+                        let fb = self
+                            .mutate_state(|g| {
+                                g.state.enabled = false;
+                                g.last_error = Some(msg);
+                            })
+                            .await;
+                        self.persist_state_logged(fb, "deleteSubscription reload fallback")
+                            .await;
                     }
                 }
             } else {
                 self.stop_core_locked(&life).await;
             }
         }
-        let status_to_emit = if deleted_active {
-            Some(self.get_status().await)
-        } else {
-            None
-        };
-        drop(life);
-
-        if let Some(status) = status_to_emit {
+        if deleted_active {
+            let status = self.get_status().await;
+            drop(life);
             self.emit_status(&status);
+        } else {
+            drop(life);
         }
         if !reload_emitted_groups {
             self.emit_current_groups().await;

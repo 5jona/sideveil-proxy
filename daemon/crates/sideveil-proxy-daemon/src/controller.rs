@@ -5,18 +5,21 @@ mod error;
 mod lifecycle;
 mod nodes;
 mod subscriptions;
+#[cfg(test)]
+mod tests;
 
+use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use proxy_core::PLUGIN_ID;
-use proxy_core::rpc::{
-    NodesListResponse, SetAutoUpdateParams, SetEnabledParams, SetModeParams, SetRoutingModeParams,
-    events, methods,
+use proxy_core::rpc::{NodesListResponse, SubscriptionListResponse, events, methods};
+use proxy_core::state::{
+    PersistedState, StoredSubscription, load_state, remove_subscription_yaml, save_state,
+    save_subscription_yaml,
 };
-use proxy_core::state::{PersistedState, load_state, save_state};
 use proxy_core::types::{ProxyGroupView, ProxyStatusResponse};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast, watch};
@@ -26,117 +29,159 @@ use crate::hub_client::{HostEventEnvelope, RpcRequest, RpcResponse};
 use crate::mihomo_api::MihomoApiClient;
 use crate::mihomo_proc::ManagedMihomo;
 
+/// Mutable in-memory runtime slot guarded by [`ProxyController::inner`].
 #[derive(Debug)]
-pub(super) struct RuntimeSlot {
-    pub(super) state: PersistedState,
-    pub(super) proc: Option<ManagedMihomo>,
-    pub(super) proc_generation: Option<u64>,
-    pub(super) next_generation: u64,
-    pub(super) api: Option<MihomoApiClient>,
-    pub(super) controller_secret: Option<String>,
-    pub(super) core_version: Option<String>,
-    pub(super) last_error: Option<String>,
-    pub(super) fallback_active: bool,
+struct RuntimeSlot {
+    state: PersistedState,
+    proc: Option<ManagedMihomo>,
+    proc_generation: Option<u64>,
+    next_generation: u64,
+    api: Option<MihomoApiClient>,
+    controller_secret: Option<String>,
+    core_version: Option<String>,
+    last_error: Option<String>,
+    fallback_active: bool,
 }
 
+impl RuntimeSlot {
+    const fn new(state: PersistedState) -> Self {
+        Self {
+            state,
+            proc: None,
+            proc_generation: None,
+            next_generation: 0,
+            api: None,
+            controller_secret: None,
+            core_version: None,
+            last_error: None,
+            fallback_active: false,
+        }
+    }
+
+    fn snapshot_status(&self, core_available: bool) -> ProxyStatusResponse {
+        ProxyStatusResponse {
+            running: self.proc.is_some(),
+            core_available,
+            core_version: self.core_version.clone(),
+            proxy_mode: self.state.proxy_mode,
+            routing_mode: self.state.routing_mode,
+            active_subscription_id: self.state.active_subscription_id.clone(),
+            last_error: self.last_error.clone(),
+            fallback_active: self.fallback_active,
+            mixed_port: self.state.mixed_port,
+            auto_update_hours: self.state.auto_update_hours,
+        }
+    }
+
+    fn subscription_list_response(&self) -> SubscriptionListResponse {
+        SubscriptionListResponse {
+            subscriptions: self
+                .state
+                .subscriptions
+                .iter()
+                .map(StoredSubscription::to_summary)
+                .collect(),
+            active_id: self.state.active_subscription_id.clone(),
+        }
+    }
+
+    fn remote_sub_url(&self, id: &str) -> ControllerResult<String> {
+        let sub = self
+            .state
+            .subscriptions
+            .iter()
+            .find(|s| s.id == id)
+            .ok_or(ControllerError::SubscriptionNotFound)?;
+        sub.url
+            .clone()
+            .ok_or(ControllerError::NoRemoteSubscriptionUrl)
+    }
+}
+
+/// Primary SideVeil Proxy state machine and JSON-RPC 2.0 request handler.
 #[derive(Debug)]
 pub struct ProxyController {
-    pub(super) data_dir: PathBuf,
-    pub(super) mihomo_bin: PathBuf,
-    /// Serializes core start/stop/reload, routing transitions, and crash recovery.
-    pub(super) lifecycle_lock: Mutex<()>,
-    pub(super) inner: Mutex<RuntimeSlot>,
+    data_dir: PathBuf,
+    mihomo_bin: PathBuf,
+    lifecycle_lock: Mutex<()>,
+    inner: Mutex<RuntimeSlot>,
     events_tx: broadcast::Sender<HostEventEnvelope>,
-    pub(super) seq: AtomicU32,
+    seq: AtomicU32,
 }
 
 impl ProxyController {
+    /// Initializes the controller by loading persisted state from `data_dir` (or falling back to defaults).
     pub fn new(data_dir: PathBuf, mihomo_bin: PathBuf) -> Self {
-        let state = match load_state(&data_dir) {
-            Ok(state) => state,
-            Err(err) => {
-                eprintln!("[{PLUGIN_ID}] failed to load persisted state, using defaults: {err}");
-                PersistedState::default()
-            }
-        };
+        let state = load_state(&data_dir).unwrap_or_else(|err| {
+            eprintln!("[{PLUGIN_ID}] failed to load persisted state, using defaults: {err}");
+            PersistedState::default()
+        });
         let (events_tx, _) = broadcast::channel(64);
         Self {
             data_dir,
             mihomo_bin,
             lifecycle_lock: Mutex::new(()),
-            inner: Mutex::new(RuntimeSlot {
-                state,
-                proc: None,
-                proc_generation: None,
-                next_generation: 0,
-                api: None,
-                controller_secret: None,
-                core_version: None,
-                last_error: None,
-                fallback_active: false,
-            }),
+            inner: Mutex::new(RuntimeSlot::new(state)),
             events_tx,
             seq: AtomicU32::new(1),
         }
     }
 
+    /// Subscribes to outbound [`HostEventEnvelope`] notifications (`proxy.statusChanged`, `proxy.groupsUpdated`).
     pub fn subscribe_events(&self) -> broadcast::Receiver<HostEventEnvelope> {
         self.events_tx.subscribe()
     }
 
+    /// Restores the proxy core at daemon boot if `enabled` and an active subscription are persisted.
     pub async fn startup_restore(self: &Arc<Self>) {
         let life = self.lifecycle_lock.lock().await;
         let should_start = {
-            let guard = self.inner.lock().await;
-            guard.state.enabled && guard.state.active_subscription_id.is_some()
+            let g = self.inner.lock().await;
+            g.state.enabled && g.state.active_subscription_id.is_some()
         };
         if should_start && let Err(err) = self.start_core_locked(&life).await {
-            let mut guard = self.inner.lock().await;
-            guard.last_error = Some(err.to_string());
+            self.inner.lock().await.last_error = Some(err.to_string());
         }
     }
 
+    /// Rolls back TUN routing and terminates any supervised Mihomo child process before daemon exit.
     pub async fn shutdown(&self) {
         let life = self.lifecycle_lock.lock().await;
         self.stop_core_locked(&life).await;
     }
 
+    /// Periodically checks and refreshes remote subscriptions whose `auto_update_hours` deadline elapsed.
     pub async fn run_auto_refresh_loop(self: Arc<Self>, mut shutdown_rx: watch::Receiver<bool>) {
         let mut interval = tokio::time::interval(Duration::from_secs(1800));
         interval.tick().await;
         loop {
             tokio::select! {
-                _ = interval.tick() => {
-                    self.refresh_due_subscriptions().await;
-                }
-                _ = shutdown_rx.changed() => {
-                    if *shutdown_rx.borrow() {
-                        break;
-                    }
-                }
+                _ = interval.tick() => self.refresh_due_subscriptions().await,
+                _ = shutdown_rx.changed() => if *shutdown_rx.borrow() { break; },
             }
         }
     }
 
+    /// Dispatches a single inbound JSON-RPC 2.0 request to its typed controller handler.
     pub async fn handle_rpc(self: &Arc<Self>, req: RpcRequest) -> RpcResponse {
         let id = req.id;
-        let params = req.params.unwrap_or(Value::Null);
+        let p = req.params.unwrap_or(Value::Null);
         let outcome: ControllerResult<Value> = match req.method.as_str() {
-            methods::PROXY_GET_STATUS => Ok(self.status_json().await),
-            methods::PROXY_SET_ENABLED => self.rpc_set_enabled(params).await,
-            methods::PROXY_SET_MODE => self.rpc_set_mode(params).await,
-            methods::PROXY_SET_ROUTING_MODE => self.rpc_set_routing_mode(params).await,
-            methods::PROXY_SET_AUTO_UPDATE => self.rpc_set_auto_update(params).await,
+            methods::PROXY_GET_STATUS => Ok(to_value(&self.get_status().await)),
+            methods::PROXY_SET_ENABLED => self.rpc_set_enabled(p).await,
+            methods::PROXY_SET_MODE => self.rpc_set_mode(p).await,
+            methods::PROXY_SET_ROUTING_MODE => self.rpc_set_routing_mode(p).await,
+            methods::PROXY_SET_AUTO_UPDATE => self.rpc_set_auto_update(p).await,
             methods::PROXY_ROLLBACK_NETWORK => Ok(self.rpc_rollback_network().await),
             methods::SUBSCRIPTION_LIST => Ok(self.rpc_list_subscriptions().await),
-            methods::SUBSCRIPTION_IMPORT => self.rpc_import_subscription(params).await,
-            methods::SUBSCRIPTION_REFRESH => self.rpc_refresh_subscription(params).await,
-            methods::SUBSCRIPTION_SELECT => self.rpc_select_subscription(params).await,
-            methods::SUBSCRIPTION_DELETE => self.rpc_delete_subscription(params).await,
+            methods::SUBSCRIPTION_IMPORT => self.rpc_import_subscription(p).await,
+            methods::SUBSCRIPTION_REFRESH => self.rpc_refresh_subscription(p).await,
+            methods::SUBSCRIPTION_SELECT => self.rpc_select_subscription(p).await,
+            methods::SUBSCRIPTION_DELETE => self.rpc_delete_subscription(p).await,
             methods::NODES_LIST => self.rpc_list_nodes().await,
-            methods::NODES_SELECT => self.rpc_select_node(params).await,
-            methods::NODES_TEST_DELAY => self.rpc_test_delay(params).await,
-            methods::NODES_TEST_GROUP_DELAY => self.rpc_test_group_delay(params).await,
+            methods::NODES_SELECT => self.rpc_select_node(p).await,
+            methods::NODES_TEST_DELAY => self.rpc_test_delay(p).await,
+            methods::NODES_TEST_GROUP_DELAY => self.rpc_test_group_delay(p).await,
             other => Err(ControllerError::MethodNotFound(other.to_owned())),
         };
         match outcome {
@@ -145,158 +190,71 @@ impl ProxyController {
         }
     }
 
-    async fn rpc_rollback_network(&self) -> Value {
-        let life = self.lifecycle_lock.lock().await;
-        self.stop_core_locked(&life).await;
-        let status = {
-            let mut guard = self.inner.lock().await;
-            guard.state.enabled = false;
-            guard.fallback_active = false;
-            guard.last_error = None;
-            self.persist_state_logged(&guard.state, "rollbackNetwork");
-            self.build_status(&guard)
-        };
-        drop(life);
-        self.emit_status(&status);
-        self.emit_current_groups().await;
-        to_value(&status)
+    async fn is_core_available(&self) -> bool {
+        let bin = self.mihomo_bin.clone();
+        tokio::task::spawn_blocking(move || bin.is_file())
+            .await
+            .unwrap_or(false)
     }
 
-    async fn rpc_set_enabled(self: &Arc<Self>, params: Value) -> ControllerResult<Value> {
-        let p: SetEnabledParams = parse_params(params)?;
-        let life = self.lifecycle_lock.lock().await;
-        if p.enabled {
-            {
-                let mut guard = self.inner.lock().await;
-                guard.state.enabled = true;
-                save_state(&self.data_dir, &guard.state)?;
-            }
-            if let Err(err) = self.start_core_locked(&life).await {
-                let status = {
-                    let mut guard = self.inner.lock().await;
-                    guard.state.enabled = false;
-                    guard.last_error = Some(err.to_string());
-                    self.persist_state_logged(&guard.state, "setEnabled failure rollback");
-                    self.build_status(&guard)
-                };
-                drop(life);
-                self.emit_status(&status);
-                return Err(err);
-            }
-            let status = self.get_status().await;
-            drop(life);
-            self.emit_status(&status);
-            Ok(to_value(&status))
-        } else {
-            self.stop_core_locked(&life).await;
-            let status = {
-                let mut guard = self.inner.lock().await;
-                guard.state.enabled = false;
-                guard.fallback_active = false;
-                guard.last_error = None;
-                self.persist_state_logged(&guard.state, "setEnabled(false)");
-                self.build_status(&guard)
-            };
-            drop(life);
-            self.emit_status(&status);
-            self.emit_current_groups().await;
-            Ok(to_value(&status))
-        }
+    async fn mutate_state(&self, f: impl FnOnce(&mut RuntimeSlot)) -> PersistedState {
+        let mut g = self.inner.lock().await;
+        f(&mut g);
+        g.state.clone()
     }
 
-    async fn rpc_set_mode(self: &Arc<Self>, params: Value) -> ControllerResult<Value> {
-        let p: SetModeParams = parse_params(params)?;
-        let api = {
-            let mut guard = self.inner.lock().await;
-            guard.state.proxy_mode = p.mode;
-            save_state(&self.data_dir, &guard.state)?;
-            guard.api.clone()
-        };
-        if let Some(client) = api {
-            client.set_mode(p.mode).await?;
-        }
-        let status = self.get_status().await;
-        self.emit_status(&status);
-        Ok(to_value(&status))
+    async fn persist_state(&self, state: PersistedState) -> ControllerResult<()> {
+        let data_dir = self.data_dir.clone();
+        tokio::task::spawn_blocking(move || save_state(&data_dir, &state))
+            .await
+            .map_err(|err| ControllerError::Io(io::Error::other(err.to_string())))??;
+        Ok(())
     }
 
-    async fn rpc_set_routing_mode(self: &Arc<Self>, params: Value) -> ControllerResult<Value> {
-        let p: SetRoutingModeParams = parse_params(params)?;
-        let life = self.lifecycle_lock.lock().await;
-        let was_running = {
-            let mut guard = self.inner.lock().await;
-            guard.state.routing_mode = p.routing_mode;
-            guard.fallback_active = false;
-            save_state(&self.data_dir, &guard.state)?;
-            guard.proc.is_some()
-        };
-        if was_running {
-            self.stop_core_locked(&life).await;
-            self.start_core_locked(&life).await?;
-        }
-        let status = self.get_status().await;
-        drop(life);
-        self.emit_status(&status);
-        Ok(to_value(&status))
-    }
-
-    async fn rpc_set_auto_update(&self, params: Value) -> ControllerResult<Value> {
-        let p: SetAutoUpdateParams = parse_params(params)?;
-        let mut guard = self.inner.lock().await;
-        guard.state.auto_update_hours = p.hours;
-        save_state(&self.data_dir, &guard.state)?;
-        let status = self.build_status(&guard);
-        drop(guard);
-        self.emit_status(&status);
-        Ok(to_value(&status))
-    }
-
-    pub(super) fn persist_state_logged(&self, state: &PersistedState, context: &str) {
-        if let Err(err) = save_state(&self.data_dir, state) {
+    async fn persist_state_logged(&self, state: PersistedState, context: &'static str) {
+        if let Err(err) = self.persist_state(state).await {
             eprintln!("[{PLUGIN_ID}] failed to persist state ({context}): {err}");
         }
     }
 
-    pub(super) async fn get_status(&self) -> ProxyStatusResponse {
-        let guard = self.inner.lock().await;
-        self.build_status(&guard)
+    async fn save_sub_yaml_async(&self, id: String, yaml: String) -> ControllerResult<()> {
+        let data_dir = self.data_dir.clone();
+        tokio::task::spawn_blocking(move || save_subscription_yaml(&data_dir, &id, &yaml))
+            .await
+            .map_err(|err| ControllerError::Io(io::Error::other(err.to_string())))??;
+        Ok(())
     }
 
-    async fn status_json(&self) -> Value {
-        let status = self.get_status().await;
-        to_value(&status)
-    }
-
-    pub(super) fn build_status(&self, guard: &RuntimeSlot) -> ProxyStatusResponse {
-        ProxyStatusResponse {
-            running: guard.proc.is_some(),
-            core_available: self.mihomo_bin.is_file(),
-            core_version: guard.core_version.clone(),
-            proxy_mode: guard.state.proxy_mode,
-            routing_mode: guard.state.routing_mode,
-            active_subscription_id: guard.state.active_subscription_id.clone(),
-            last_error: guard.last_error.clone(),
-            fallback_active: guard.fallback_active,
-            mixed_port: guard.state.mixed_port,
-            auto_update_hours: guard.state.auto_update_hours,
+    async fn remove_sub_yaml_logged(&self, id: String) {
+        let data_dir = self.data_dir.clone();
+        if let Ok(Err(err)) =
+            tokio::task::spawn_blocking(move || remove_subscription_yaml(&data_dir, &id)).await
+        {
+            eprintln!("[{PLUGIN_ID}] failed to remove subscription YAML: {err}");
         }
     }
 
-    pub(super) fn emit_status(&self, status: &ProxyStatusResponse) {
+    async fn get_status(&self) -> ProxyStatusResponse {
+        let core_available = self.is_core_available().await;
+        self.inner.lock().await.snapshot_status(core_available)
+    }
+
+    fn emit_status(&self, status: &ProxyStatusResponse) {
         let _ = self.events_tx.send(HostEventEnvelope {
             event: events::STATUS_CHANGED.to_owned(),
             payload: Some(to_value(status)),
         });
     }
 
-    pub(super) fn emit_groups(&self, groups: Vec<ProxyGroupView>, live: bool) {
+    fn emit_groups(&self, groups: Vec<ProxyGroupView>, live: bool) {
+        let payload = NodesListResponse {
+            groups,
+            live,
+            updated_at_ms: now_ms(),
+        };
         let _ = self.events_tx.send(HostEventEnvelope {
             event: events::GROUPS_UPDATED.to_owned(),
-            payload: Some(to_value(&NodesListResponse {
-                groups,
-                live,
-                updated_at_ms: now_ms(),
-            })),
+            payload: Some(to_value(&payload)),
         });
     }
 }
@@ -306,11 +264,11 @@ fn parse_params<T: serde::de::DeserializeOwned>(params: Value) -> ControllerResu
         .map_err(|e| ControllerError::InvalidParams(format!("invalid params: {e}")))
 }
 
-pub(super) fn to_value<T: serde::Serialize>(value: &T) -> Value {
+fn to_value<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or_else(|_| json!({}))
 }
 
-pub(super) fn now_ms() -> u64 {
+fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)

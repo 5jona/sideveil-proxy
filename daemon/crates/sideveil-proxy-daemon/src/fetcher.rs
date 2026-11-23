@@ -14,25 +14,35 @@ const MAX_SUBSCRIPTION_BYTES: usize = 8 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 10;
 const CLASH_META_USER_AGENT: &str = "clash.meta/mihomo";
 
+/// Errors raised while downloading a remote ClashMeta subscription over HTTP(S).
 #[derive(Debug, Error)]
 pub enum FetchError {
+    /// Initial or redirected subscription URL failed scheme/host safety checks.
     #[error("invalid subscription url: {0}")]
     InvalidUrl(String),
+    /// Shared `reqwest::Client` initialization failed.
     #[error("http client initialization failed: {0}")]
     ClientInit(String),
+    /// Underlying HTTP transport or redirect policy error.
     #[error("network request failed: {0}")]
     Http(#[from] reqwest::Error),
+    /// Remote server returned a non-2xx HTTP status code.
     #[error("subscription endpoint returned HTTP {0}")]
     Status(u16),
+    /// Subscription payload exceeded the 8 MiB streaming limit.
     #[error("subscription payload exceeds 8 MiB limit")]
     TooLarge,
+    /// Subscription payload bytes were not valid UTF-8 text.
     #[error("subscription payload is not valid UTF-8")]
     InvalidUtf8,
 }
 
+/// Downloaded ClashMeta subscription YAML payload and optional `Subscription-Userinfo` header data.
 #[derive(Debug, Clone)]
 pub struct FetchedSubscription {
+    /// Raw UTF-8 ClashMeta YAML document.
     pub raw_yaml: String,
+    /// Traffic quota and expiration info extracted from the `Subscription-Userinfo` HTTP header.
     pub user_info: Option<SubscriptionUserInfo>,
 }
 
@@ -59,6 +69,8 @@ fn shared_http_client() -> Result<&'static Client, FetchError> {
         .map_err(|msg| FetchError::ClientInit(msg.clone()))
 }
 
+/// Downloads a remote subscription YAML from `url` with an 8 MiB streaming size cap
+/// and strict redirect target validation.
 pub async fn fetch_subscription(url: &str) -> Result<FetchedSubscription, FetchError> {
     fetch_subscription_with_limit(url, MAX_SUBSCRIPTION_BYTES).await
 }

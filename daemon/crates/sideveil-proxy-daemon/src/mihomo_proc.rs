@@ -100,6 +100,7 @@ fn open_pidfd(pid: u32) -> io::Result<AsyncFd<OwnedFd>> {
     }
 }
 
+/// Supervised `mihomo` child process handle with bounded `stderr` capture and `pidfd` exit watch.
 #[derive(Debug)]
 pub struct ManagedMihomo {
     pid: u32,
@@ -109,6 +110,8 @@ pub struct ManagedMihomo {
 }
 
 impl ManagedMihomo {
+    /// Spawns `mihomo_bin -d <work_dir> -f <config_path>` with `PR_SET_PDEATHSIG(SIGTERM)`
+    /// and invokes `on_unexpected_exit` if the process terminates before [`ManagedMihomo::stop`].
     pub fn spawn(
         mihomo_bin: &Path,
         work_dir: &Path,
@@ -180,10 +183,13 @@ impl ManagedMihomo {
         })
     }
 
+    /// Returns the OS process identifier of the supervised `mihomo` child.
+    #[allow(dead_code)]
     pub const fn pid(&self) -> u32 {
         self.pid
     }
 
+    /// Snapshots recent lines captured from the child's `stderr` ring buffer.
     pub fn recent_stderr(&self) -> String {
         self.stderr_ring
             .lock()
@@ -191,6 +197,7 @@ impl ManagedMihomo {
             .unwrap_or_default()
     }
 
+    /// Gracefully terminates the child process (`SIGTERM` followed by `SIGKILL` after 2s).
     pub async fn stop(mut self) {
         if let Some(tx) = self.stop_tx.take() {
             let _ = tx.send(());
