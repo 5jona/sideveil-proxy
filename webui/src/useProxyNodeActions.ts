@@ -1,10 +1,10 @@
-import { type RefObject, useCallback, useRef, useState } from 'react';
-import {
-  formatProxyError,
-  patchGroupDelays,
-  patchNodeDelay,
-  patchSelectedNode,
-} from './nodeState.ts';
+/**
+ * Strategy group state and in-place node selection / latency-probe action hooks.
+ */
+
+import { type RefObject, useCallback, useMemo, useRef, useState } from 'react';
+import { formatProxyError } from './errors.ts';
+import { patchGroupDelays, patchNodeDelay, patchSelectedNode } from './nodeState.ts';
 import type {
   NodesListResponse,
   ProxyGroupView,
@@ -17,7 +17,8 @@ import type {
   TestGroupDelayResponse,
 } from './types.ts';
 
-interface NodeActionDeps {
+/** Dependencies injected into {@link useProxyNodeActions}. */
+export interface NodeActionDeps {
   statusRef: RefObject<ProxyStatusResponse>;
   triggerHaptic: (kind: 'click' | 'tick' | 'heavy') => Promise<void> | void;
   pushToast: (message: string, tone?: 'info' | 'success' | 'warning' | 'danger') => void;
@@ -27,7 +28,8 @@ interface NodeActionDeps {
 }
 
 /**
- * Node group state and in-place selection / latency-test handlers (zero full-list refetching).
+ * Manages strategy group state, concurrent single-node delay test tracking (`Set<string>`),
+ * and race-guarded optimistic node selection without full-list refetch thrashing.
  */
 export function useProxyNodeActions({
   statusRef,
@@ -40,11 +42,15 @@ export function useProxyNodeActions({
   const [groups, setGroups] = useState<ProxyGroupView[]>([]);
   const [nodesLive, setNodesLive] = useState(false);
   const [selectedGroupName, setSelectedGroupName] = useState<string | null>(null);
-  const [testingNode, setTestingNode] = useState<string | null>(null);
+  const [testingNodes, setTestingNodes] = useState<ReadonlySet<string>>(() => new Set());
   const [testingGroup, setTestingGroup] = useState<string | null>(null);
 
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
+  const testingNodesRef = useRef<Set<string>>(new Set());
+  const selectSeqByGroupRef = useRef<Map<string, number>>(new Map());
+
+  const testingNode = useMemo(() => testingNodes.values().next().value ?? null, [testingNodes]);
 
   const applyNodesList = useCallback((res: NodesListResponse | null | undefined) => {
     if (!res || !Array.isArray(res.groups)) return;
@@ -68,10 +74,20 @@ export function useProxyNodeActions({
       const target = groupsRef.current.find((item) => item.name === group);
       if (!target?.selectable || target.selected === node) return;
       const previousSelected = target.selected;
+      const seq = (selectSeqByGroupRef.current.get(group) ?? 0) + 1;
+      selectSeqByGroupRef.current.set(group, seq);
+
       void triggerHaptic('tick');
       setGroups((prev) => patchSelectedNode(prev, group, node));
       void selectNode({ group, node }).catch((err) => {
-        setGroups((prev) => patchSelectedNode(prev, group, previousSelected));
+        if (selectSeqByGroupRef.current.get(group) !== seq) {
+          return;
+        }
+        setGroups((prev) => {
+          const current = prev.find((item) => item.name === group);
+          if (!current || current.selected !== node) return prev;
+          return patchSelectedNode(prev, group, previousSelected);
+        });
         pushToast(formatProxyError(err), 'danger');
       });
     },
@@ -84,8 +100,12 @@ export function useProxyNodeActions({
         pushToast('代理尚未启动，请先启动后再测速', 'warning');
         return;
       }
+      if (testingNodesRef.current.has(node)) return;
+
       void triggerHaptic('tick');
-      setTestingNode(node);
+      testingNodesRef.current.add(node);
+      setTestingNodes(new Set(testingNodesRef.current));
+
       void testDelay({ node })
         .then((res) => {
           if (res.error) {
@@ -103,7 +123,10 @@ export function useProxyNodeActions({
           setGroups((prev) => patchNodeDelay(prev, node, null, false));
           pushToast(formatProxyError(err), 'danger');
         })
-        .finally(() => setTestingNode((prev) => (prev === node ? null : prev)));
+        .finally(() => {
+          testingNodesRef.current.delete(node);
+          setTestingNodes(new Set(testingNodesRef.current));
+        });
     },
     [pushToast, statusRef, testDelay, triggerHaptic],
   );
@@ -142,6 +165,7 @@ export function useProxyNodeActions({
     setNodesLive,
     selectedGroupName,
     testingNode,
+    testingNodes,
     testingGroup,
     applyNodesList,
     handleSelectGroup,

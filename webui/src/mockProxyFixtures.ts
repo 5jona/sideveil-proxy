@@ -1,3 +1,7 @@
+/**
+ * Synthetic proxy nodes, strategy groups, and subscription fixtures for browser preview and contract tests.
+ */
+
 import {
   PROXY_DEFAULTS,
   type ProxyGroupView,

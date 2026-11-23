@@ -1,3 +1,8 @@
+/**
+ * SideVeil Proxy drawer application shell providing theme synchronization, toast notifications,
+ * bridge transport, and tab navigation (`nodes`, `subscriptions`, `settings`).
+ */
+
 import type { BridgeOptions } from '@pochita/bridge';
 import {
   resolvePluginOrigin,
@@ -106,6 +111,7 @@ function ProxyWorkbench() {
                 busy={ctrl.busy}
                 selectedGroupName={ctrl.selectedGroupName}
                 testingNode={ctrl.testingNode}
+                testingNodes={ctrl.testingNodes}
                 testingGroup={ctrl.testingGroup}
                 onSelectGroup={ctrl.handleSelectGroup}
                 onSelectNode={ctrl.handleSelectNode}
@@ -147,6 +153,9 @@ function ProxyWorkbench() {
   );
 }
 
+/**
+ * Root SideVeil Proxy plugin component mounting the theme, toast, and plugin bridge providers.
+ */
 export function ProxyPluginApp() {
   const bridgeOptions = useMemo<BridgeOptions>(() => {
     const mocks = createMockProxyHandlers();
