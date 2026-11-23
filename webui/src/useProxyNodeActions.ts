@@ -22,9 +22,9 @@ export interface NodeActionDeps {
   statusRef: RefObject<ProxyStatusResponse>;
   triggerHaptic: (kind: 'click' | 'tick' | 'heavy') => Promise<void> | void;
   pushToast: (message: string, tone?: 'info' | 'success' | 'warning' | 'danger') => void;
-  selectNode: (params?: SelectNodeParams) => Promise<SelectNodeResponse>;
-  testDelay: (params?: TestDelayParams) => Promise<TestDelayResponse>;
-  testGroupDelay: (params?: TestGroupDelayParams) => Promise<TestGroupDelayResponse>;
+  selectNode: (params: SelectNodeParams) => Promise<SelectNodeResponse>;
+  testDelay: (params: TestDelayParams) => Promise<TestDelayResponse>;
+  testGroupDelay: (params: TestGroupDelayParams) => Promise<TestGroupDelayResponse>;
 }
 
 /**

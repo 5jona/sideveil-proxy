@@ -21,7 +21,7 @@
 | `daemon/crates/sideveil-proxy-daemon/src/controller/nodes.rs` | Live/offline node listing, persisted node selection, validated probe URL and clamped delay testing. |
 | `daemon/crates/sideveil-proxy-daemon/src/controller/subscriptions.rs` | Subscription import/refresh/select/delete, scheduled auto-refresh, and active-subscription deletion recovery. |
 | `daemon/crates/sideveil-proxy-daemon/src/mihomo_proc.rs` | `PR_SET_PDEATHSIG(SIGTERM)` spawn, `SYS_pidfd_open` exit watcher, and non-blocking `stderr` ring-buffer drain task. |
-| `daemon/crates/sideveil-proxy-daemon/src/hub_client.rs` | Cancellation-safe NDJSON framing over `hub.sock`, connect/handshake timeout, frame size cap, and session-resetting reconnect backoff. |
+| `daemon/crates/sideveil-proxy-daemon/src/hub_client.rs` | `sideveil-plugin-sdk` client (`PluginBackendRunner` / `PluginRpcHandler` / `CancellationToken`) handling `hub.sock` NDJSON framing, 10 MiB cap, reconnect backoff, and reliable event push. |
 | `daemon/crates/sideveil-proxy-daemon/src/mihomo_api.rs` | Loopback Bearer-authenticated REST client (`127.0.0.1:19090`) and group view builder. |
 | `daemon/crates/sideveil-proxy-daemon/src/fetcher.rs` | Shared `reqwest::Client` subscription fetcher with streaming 8 MiB byte cap and redirect target re-validation. |
 | `daemon/crates/sideveil-proxy-daemon/src/routing.rs` | Idempotent IPv4/IPv6 policy routing & netfilter executor, TUN interface waiter, and 3s TCP canary probe. |
@@ -33,7 +33,7 @@
 | --- | --- |
 | `plugin/manifest.json`, `webui/src/manifest.ts` | Dual-mirrored plugin descriptor (`id: sideveil.proxy`, `backend: uds-native`, `capabilities: ["haptics"]`, `widthDp: 340`). Verified identical by `webui/test/standards.test.mjs`. |
 | `webui/src/ProxyPluginApp.tsx` | Drawer root provider stack (`ThemeProvider`, `ToastProvider`, `SideVeilPluginProvider`) and tab shell. |
-| `webui/src/types.ts`, `webui/src/useProxyRpc.ts` | TypeScript RPC contracts mirroring `proxy-core` and memoized typed RPC invokers. |
+| `webui/src/types.ts`, `webui/src/useProxyRpc.ts` | Generated TypeScript RPC contracts mirroring `proxy-core` and zero-re-render `useTypedPluginClient` invokers. |
 | `webui/src/useProxyController.ts`, `webui/src/useProxyNodeActions.ts`, `webui/src/nodeState.ts` | Drawer controller state, event subscriptions, and immutable in-place node/delay patching. |
 | `webui/src/useSyncedTheme.ts`, `webui/src/mockProxyBridge.ts` | Host theme synchronization (`config.get`) and browser preview mock RPC handler. |
 | `webui/src/components/{StatusBarCard,NodesTab,NodeRowCard,SubscriptionsTab,SettingsTab}.tsx` | Compact 340dp `native-glass` presentation components (Simplified Chinese `zh-CN` UI copy). |
@@ -156,7 +156,7 @@ flowchart LR
   - `SubscriptionsTab.tsx`: Subscription cards with redacted `displayUrl`, traffic/expiry progress, import sheet (URL or raw YAML), refresh/delete actions, and auto-update interval selector.
   - `SettingsTab.tsx`: Routing mode switch (`tun` / `local`), Mihomo core availability/version row, mixed port readout, and manual emergency rollback button.
 - **Hook Responsibilities**:
-  - `useProxyRpc.ts`: Memoized typed RPC invokers (`25s` timeout for lifecycle, subscription network I/O, and group latency probes).
+  - `useProxyRpc.ts`: Zero-re-render typed RPC invokers backed by `useTypedPluginClient<ProxyRpcMethodMap, ProxyEventPayloadMap>` (`25s` per-method timeout for lifecycle, subscription network I/O, and group latency probes).
   - `useProxyController.ts`: Owns `status`, `subscriptions`, active tab, and `proxy.statusChanged` / `proxy.groupsUpdated` event listeners.
   - `useProxyNodeActions.ts` + `nodeState.ts`: Immutable in-place node selection and latency patching (`patchSelectedNode`, `patchNodeDelay`, `patchGroupDelays`, `sortNodesByDelay`) avoiding full-list refetch thrash.
   - `useSyncedTheme.ts`: Syncs host theme and color mode from `config.get` (`{ panel: { themeId, colorMode } }`).
