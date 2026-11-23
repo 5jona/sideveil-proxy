@@ -11,7 +11,8 @@ use proxy_core::types::ProxyGroupView;
 use proxy_core::{DEFAULT_DELAY_TEST_URL, DEFAULT_DELAY_TIMEOUT_MS};
 use serde_json::Value;
 
-use super::{ERR_INTERNAL, ERR_INVALID_PARAMS, ProxyController, now_ms, parse_params, to_value};
+use super::error::{ControllerError, ControllerResult};
+use super::{ProxyController, now_ms, parse_params, to_value};
 
 const MIN_DELAY_TIMEOUT_MS: u32 = 500;
 const MAX_DELAY_TIMEOUT_MS: u32 = 15_000;
@@ -19,11 +20,12 @@ const MAX_DELAY_TIMEOUT_MS: u32 = 15_000;
 fn resolve_delay_probe_args(
     raw_url: Option<&str>,
     raw_timeout_ms: Option<u32>,
-) -> Result<(&str, u32), (i32, String)> {
+) -> ControllerResult<(&str, u32)> {
     let url = match raw_url.map(str::trim).filter(|s| !s.is_empty()) {
         Some(custom) => {
-            validate_subscription_url(custom)
-                .map_err(|e| (ERR_INVALID_PARAMS, format!("invalid delay probe URL: {e}")))?;
+            validate_subscription_url(custom).map_err(|e| {
+                ControllerError::InvalidParams(format!("invalid delay probe URL: {e}"))
+            })?;
             custom
         }
         None => DEFAULT_DELAY_TEST_URL,
@@ -35,7 +37,9 @@ fn resolve_delay_probe_args(
 }
 
 impl ProxyController {
-    pub(super) async fn load_current_groups(&self) -> Result<(Vec<ProxyGroupView>, bool), String> {
+    pub(super) async fn load_current_groups(
+        &self,
+    ) -> ControllerResult<(Vec<ProxyGroupView>, bool)> {
         let (api, active_sub_id, selected_nodes) = {
             let guard = self.inner.lock().await;
             (
@@ -53,15 +57,12 @@ impl ProxyController {
                 .as_deref()
                 .map(extract_group_order)
                 .unwrap_or_default();
-            let groups = client
-                .list_groups(&group_order)
-                .await
-                .map_err(|e| e.to_string())?;
+            let groups = client.list_groups(&group_order).await?;
             return Ok((groups, true));
         }
 
         if let Some(yaml) = raw_yaml {
-            let groups = parse_static_groups(&yaml, &selected_nodes).map_err(|e| e.to_string())?;
+            let groups = parse_static_groups(&yaml, &selected_nodes)?;
             return Ok((groups, false));
         }
 
@@ -74,11 +75,8 @@ impl ProxyController {
         }
     }
 
-    pub(super) async fn rpc_list_nodes(&self) -> Result<Value, (i32, String)> {
-        let (groups, live) = self
-            .load_current_groups()
-            .await
-            .map_err(|e| (ERR_INTERNAL, e))?;
+    pub(super) async fn rpc_list_nodes(&self) -> ControllerResult<Value> {
+        let (groups, live) = self.load_current_groups().await?;
         Ok(to_value(&NodesListResponse {
             groups,
             live,
@@ -86,20 +84,17 @@ impl ProxyController {
         }))
     }
 
-    pub(super) async fn rpc_select_node(&self, params: Value) -> Result<Value, (i32, String)> {
+    pub(super) async fn rpc_select_node(&self, params: Value) -> ControllerResult<Value> {
         let p: SelectNodeParams = parse_params(params)?;
         let api = {
             let guard = self.inner.lock().await;
             if guard.api.is_none() && guard.state.active_subscription_id.is_none() {
-                return Err((ERR_INTERNAL, "no active subscription selected".to_owned()));
+                return Err(ControllerError::NoActiveSubscription);
             }
             guard.api.clone()
         };
         if let Some(client) = api {
-            client
-                .select_node(&p.group, &p.node)
-                .await
-                .map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+            client.select_node(&p.group, &p.node).await?;
         }
         {
             let mut guard = self.inner.lock().await;
@@ -108,8 +103,7 @@ impl ProxyController {
                     .state
                     .selected_nodes
                     .insert(p.group.clone(), p.node.clone());
-                save_state(&self.data_dir, &guard.state)
-                    .map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+                save_state(&self.data_dir, &guard.state)?;
             }
         }
         Ok(to_value(&SelectNodeResponse {
@@ -118,7 +112,7 @@ impl ProxyController {
         }))
     }
 
-    pub(super) async fn rpc_test_delay(&self, params: Value) -> Result<Value, (i32, String)> {
+    pub(super) async fn rpc_test_delay(&self, params: Value) -> ControllerResult<Value> {
         let p: TestDelayParams = parse_params(params)?;
         let (url, timeout_ms) = resolve_delay_probe_args(p.url.as_deref(), p.timeout_ms)?;
         let client = self
@@ -127,7 +121,7 @@ impl ProxyController {
             .await
             .api
             .clone()
-            .ok_or_else(|| (ERR_INTERNAL, "proxy core is not running".to_owned()))?;
+            .ok_or(ControllerError::CoreNotRunning)?;
         let resp = match client.test_node_delay(&p.node, url, timeout_ms).await {
             Ok(delay_ms) => TestDelayResponse {
                 node: p.node,
@@ -143,7 +137,7 @@ impl ProxyController {
         Ok(to_value(&resp))
     }
 
-    pub(super) async fn rpc_test_group_delay(&self, params: Value) -> Result<Value, (i32, String)> {
+    pub(super) async fn rpc_test_group_delay(&self, params: Value) -> ControllerResult<Value> {
         let p: TestGroupDelayParams = parse_params(params)?;
         let (url, timeout_ms) = resolve_delay_probe_args(p.url.as_deref(), p.timeout_ms)?;
         let client = self
@@ -152,11 +146,8 @@ impl ProxyController {
             .await
             .api
             .clone()
-            .ok_or_else(|| (ERR_INTERNAL, "proxy core is not running".to_owned()))?;
-        let delays = client
-            .test_group_delay(&p.group, url, timeout_ms)
-            .await
-            .map_err(|e| (ERR_INTERNAL, e.to_string()))?;
+            .ok_or(ControllerError::CoreNotRunning)?;
+        let delays = client.test_group_delay(&p.group, url, timeout_ms).await?;
         Ok(to_value(&TestGroupDelayResponse {
             group: p.group,
             delays,
@@ -257,7 +248,10 @@ proxy-groups:
                 Some(json!({ "group": "Zeta-Main", "node": "Node-A2" })),
             ))
             .await;
-        assert!(err_resp.error.is_some());
+        assert_eq!(
+            err_resp.error.as_ref().map(|e| e.code),
+            Some(proxy_core::rpc::error_codes::NO_ACTIVE_SUBSCRIPTION)
+        );
 
         let _primary_id = import_sub(&ctrl, "Sub-A", SUB_A_YAML).await;
         let ev = rx.try_recv().expect("groups event after import");

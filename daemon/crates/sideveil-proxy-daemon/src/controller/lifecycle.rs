@@ -15,6 +15,7 @@ use proxy_core::types::{ProxyMode, RoutingMode};
 use tokio::sync::MutexGuard;
 
 use super::ProxyController;
+use super::error::{ControllerError, ControllerResult};
 use crate::mihomo_api::MihomoApiClient;
 use crate::mihomo_proc::ManagedMihomo;
 use crate::routing::{
@@ -26,12 +27,9 @@ impl ProxyController {
     pub(super) async fn start_core_locked(
         self: &Arc<Self>,
         life: &MutexGuard<'_, ()>,
-    ) -> Result<(), String> {
+    ) -> ControllerResult<()> {
         if !self.mihomo_bin.is_file() {
-            return Err(format!(
-                "mihomo binary not found at {}",
-                self.mihomo_bin.display()
-            ));
+            return Err(ControllerError::CoreBinaryMissing(self.mihomo_bin.clone()));
         }
         self.stop_core_locked(life).await;
 
@@ -41,7 +39,7 @@ impl ProxyController {
                 .state
                 .active_subscription_id
                 .clone()
-                .ok_or_else(|| "no active subscription selected".to_owned())?;
+                .ok_or(ControllerError::NoActiveSubscription)?;
             guard.next_generation = guard.next_generation.wrapping_add(1);
             let proc_gen = guard.next_generation;
             (
@@ -78,26 +76,19 @@ impl ProxyController {
                 });
             }),
         )
-        .map_err(|e| format!("failed to spawn mihomo: {e}"))?;
+        .map_err(ControllerError::CoreSpawn)?;
 
         let api = match MihomoApiClient::new(&controller_addr, secret.clone()) {
             Ok(client) => client,
             Err(err) => {
                 managed.stop().await;
-                return Err(err.to_string());
+                return Err(ControllerError::MihomoApi(err));
             }
         };
-        let core_version = match wait_for_mihomo_ready(&api, Duration::from_secs(5)).await {
-            Ok(ver) => ver,
-            Err(err) => {
-                let tail = managed.recent_stderr();
-                managed.stop().await;
-                return Err(if tail.is_empty() {
-                    err
-                } else {
-                    format!("{err}; stderr: {tail}")
-                });
-            }
+        let Some(core_version) = wait_for_mihomo_ready(&api, Duration::from_secs(5)).await else {
+            let stderr_tail = managed.recent_stderr();
+            managed.stop().await;
+            return Err(ControllerError::CoreNotReady { stderr_tail });
         };
 
         let saved_selections = self.inner.lock().await.state.selected_nodes.clone();
@@ -152,14 +143,14 @@ impl ProxyController {
     pub(super) async fn reload_active_config_locked(
         &self,
         _life: &MutexGuard<'_, ()>,
-    ) -> Result<(), String> {
+    ) -> ControllerResult<()> {
         let (sub_id, proxy_mode, routing_mode, mixed_port, api, secret) = {
             let guard = self.inner.lock().await;
             let id = guard
                 .state
                 .active_subscription_id
                 .clone()
-                .ok_or_else(|| "no active subscription".to_owned())?;
+                .ok_or(ControllerError::NoActiveSubscription)?;
             (
                 id,
                 guard.state.proxy_mode,
@@ -181,10 +172,7 @@ impl ProxyController {
             &controller_addr,
             &active_secret,
         )?;
-        client
-            .reload_config(&path.to_string_lossy())
-            .await
-            .map_err(|e| e.to_string())?;
+        client.reload_config(&path.to_string_lossy()).await?;
         let saved_selections = self.inner.lock().await.state.selected_nodes.clone();
         replay_selected_nodes(&client, &saved_selections).await;
         self.emit_current_groups().await;
@@ -199,8 +187,8 @@ impl ProxyController {
         mixed_port: u16,
         controller_addr: &str,
         secret: &str,
-    ) -> Result<PathBuf, String> {
-        let raw_yaml = load_subscription_yaml(&self.data_dir, sub_id).map_err(|e| e.to_string())?;
+    ) -> ControllerResult<PathBuf> {
+        let raw_yaml = load_subscription_yaml(&self.data_dir, sub_id)?;
         let rendered = synthesize_mihomo_config(
             &raw_yaml,
             &RuntimeConfigOptions {
@@ -212,12 +200,11 @@ impl ProxyController {
                 tun_device: TUN_DEVICE.to_owned(),
                 routing_mark: MIHOMO_BYPASS_MARK,
             },
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
         let work_dir = self.data_dir.join("runtime");
-        std::fs::create_dir_all(&work_dir).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&work_dir)?;
         let cfg_path = work_dir.join("config.yaml");
-        write_atomic(&cfg_path, rendered.as_bytes()).map_err(|e| e.to_string())?;
+        write_atomic(&cfg_path, rendered.as_bytes())?;
         Ok(cfg_path)
     }
 
@@ -265,24 +252,24 @@ async fn replay_selected_nodes(api: &MihomoApiClient, selections: &BTreeMap<Stri
     }
 }
 
-async fn wait_for_mihomo_ready(api: &MihomoApiClient, timeout: Duration) -> Result<String, String> {
+async fn wait_for_mihomo_ready(api: &MihomoApiClient, timeout: Duration) -> Option<String> {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
         if let Ok(ver) = api.get_version().await {
-            return Ok(ver);
+            return Some(ver);
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err("mihomo external controller did not become ready within 5s".to_owned());
+            return None;
         }
         tokio::time::sleep(Duration::from_millis(120)).await;
     }
 }
 
-fn generate_ephemeral_secret() -> Result<String, String> {
+fn generate_ephemeral_secret() -> ControllerResult<String> {
     let mut bytes = [0u8; 24];
     File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut bytes))
-        .map_err(|e| format!("failed to read OS CSPRNG (/dev/urandom): {e}"))?;
+        .map_err(ControllerError::Csprng)?;
     let mut out = String::with_capacity(3 + bytes.len() * 2);
     out.push_str("sv-");
     for byte in bytes {
