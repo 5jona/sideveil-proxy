@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Hot-reload development deployment script for SideVeil Proxy.
-# Supports full, --webui-only, and --daemon-only deployments over SSH or locally on-device.
+# Supports full, --webui-only, and --daemon-only deployments over SSH, ADB, or locally on-device.
 #
 
 set -euo pipefail
@@ -15,9 +15,29 @@ REMOTE_DATA_DIR="/data/system/sideveil/data/sideveil.proxy"
 SKIP_BUILD=0
 LOCAL_MODE=0
 LOCAL_TRANSPORT=""
+TRANSPORT=""
 DEPLOY_MODE="full"
 SSH_TARGET="${SSH_TARGET:-${STRATA_SSH_HOST:-}}"
 SSH_PORT="${SSH_PORT:-${STRATA_SSH_PORT:-2222}}"
+ADB_SERIAL=""
+ADB_LOCAL_PORT=""
+ADB_SSH_ISOLATED=0
+SSH_OPTS=()
+TMP_FILES=()
+
+cleanup() {
+    local f
+    for f in "${TMP_FILES[@]:-}"; do
+        [ -n "${f}" ] && rm -f "${f}" 2>/dev/null || true
+    done
+    if [ "${ADB_SSH_ISOLATED}" -eq 1 ] && [ -n "${SSH_TARGET}" ] && [ "${#SSH_OPTS[@]}" -gt 0 ]; then
+        ssh "${SSH_OPTS[@]}" -O exit "${SSH_TARGET}" >/dev/null 2>&1 || true
+    fi
+    if [ -n "${ADB_SERIAL}" ] && [ -n "${ADB_LOCAL_PORT}" ]; then
+        adb -s "${ADB_SERIAL}" forward --remove "tcp:${ADB_LOCAL_PORT}" >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup EXIT
 
 usage() {
     cat <<'EOF'
@@ -26,10 +46,12 @@ Usage: ./reload.sh [options] [ssh-target]
 Options:
   --ssh <host|user@host>  Deploy and reload over Strata container SSH (host-exec)
   --ssh-port <port>       SSH port (default: 2222 or $STRATA_SSH_PORT)
+  --adb <serial>          Deploy via ADB serial (isolated SSH forward or su fallback;
+                          default env: $STRATA_ADB_SERIAL)
   --local                 Deploy locally on-device (via host-exec or Android root)
   --skip-build            Skip local build/check steps
   --webui-only            Deploy only WebUI frontend and plugin manifest
-  --daemon-only           Deploy only sideveil-proxy-daemon binary
+  --daemon-only           Deploy only sideveil-proxy-daemon binary and supervisor
   -h, --help              Show this help message
 EOF
 }
@@ -37,25 +59,28 @@ EOF
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --skip-build) SKIP_BUILD=1; shift ;;
-        --local) LOCAL_MODE=1; SSH_TARGET=""; shift ;;
-        --ssh) SSH_TARGET="$2"; shift 2 ;;
+        --local) LOCAL_MODE=1; SSH_TARGET=""; ADB_SERIAL=""; shift ;;
+        --ssh) SSH_TARGET="$2"; ADB_SERIAL=""; LOCAL_MODE=0; shift 2 ;;
         --ssh-port) SSH_PORT="$2"; shift 2 ;;
+        --adb) ADB_SERIAL="$2"; SSH_TARGET=""; LOCAL_MODE=0; shift 2 ;;
         --webui-only) DEPLOY_MODE="webui"; shift ;;
         --daemon-only) DEPLOY_MODE="daemon"; shift ;;
         -h|--help) usage; exit 0 ;;
-        *) SSH_TARGET="$1"; shift ;;
+        *) SSH_TARGET="$1"; ADB_SERIAL=""; LOCAL_MODE=0; shift ;;
     esac
 done
 
-if [ "$LOCAL_MODE" -eq 0 ] && [ -z "$SSH_TARGET" ]; then
-    if [ -x /usr/local/bin/host-exec ]; then
+if [ "$LOCAL_MODE" -eq 0 ] && [ -z "$SSH_TARGET" ] && [ -z "$ADB_SERIAL" ]; then
+    if [ -n "${STRATA_ADB_SERIAL:-}" ]; then
+        ADB_SERIAL="${STRATA_ADB_SERIAL}"
+    elif [ -x /usr/local/bin/host-exec ]; then
         LOCAL_MODE=1
         LOCAL_TRANSPORT="host-exec"
     elif [ -x /system/bin/getprop ] && [ "$(id -u)" -eq 0 ]; then
         LOCAL_MODE=1
         LOCAL_TRANSPORT="local"
     else
-        echo "[!] Error: Specify --ssh <target> or run on-device with --local." >&2
+        echo "[!] Error: Specify --ssh <target>, --adb <serial> (or STRATA_SSH_HOST / STRATA_ADB_SERIAL), or --local." >&2
         exit 1
     fi
 elif [ "$LOCAL_MODE" -eq 1 ]; then
@@ -69,12 +94,35 @@ elif [ "$LOCAL_MODE" -eq 1 ]; then
     fi
 fi
 
-if [ -n "$SSH_TARGET" ] && [[ "$SSH_TARGET" != *@* ]]; then
-    SSH_TARGET="root@${SSH_TARGET}"
+if [ "$LOCAL_MODE" -eq 1 ]; then
+    TRANSPORT="local"
+elif [ -n "$ADB_SERIAL" ]; then
+    ADB_LOCAL_PORT="$(adb -s "${ADB_SERIAL}" forward tcp:0 "tcp:${SSH_PORT}" 2>/dev/null | tr -d '\r\n' || true)"
+    if [[ "${ADB_LOCAL_PORT}" =~ ^[0-9]+$ ]] && ssh \
+        -p "${ADB_LOCAL_PORT}" \
+        -o BatchMode=yes \
+        -o ConnectTimeout=4 \
+        -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null \
+        -o LogLevel=ERROR \
+        root@127.0.0.1 true >/dev/null 2>&1; then
+        echo "[*] Using isolated ADB forward (${ADB_SERIAL} -> 127.0.0.1:${ADB_LOCAL_PORT})..."
+        TRANSPORT="ssh"
+        SSH_TARGET="root@127.0.0.1"
+        SSH_PORT="${ADB_LOCAL_PORT}"
+        ADB_SSH_ISOLATED=1
+    else
+        echo "[*] Container SSH unavailable over ADB forward; falling back to adb -s ${ADB_SERIAL} su..."
+        TRANSPORT="adb"
+    fi
+else
+    TRANSPORT="ssh"
 fi
 
-SSH_OPTS=()
-if [ "$LOCAL_MODE" -eq 0 ]; then
+if [ "$TRANSPORT" = "ssh" ]; then
+    if [[ "$SSH_TARGET" != *@* ]]; then
+        SSH_TARGET="root@${SSH_TARGET}"
+    fi
     SSH_CONTROL_DIR="${XDG_RUNTIME_DIR:-/tmp}/sideveil-proxy-ssh-$(id -u)"
     mkdir -p "${SSH_CONTROL_DIR}"
     chmod 0700 "${SSH_CONTROL_DIR}"
@@ -82,68 +130,106 @@ if [ "$LOCAL_MODE" -eq 0 ]; then
         -p "${SSH_PORT}"
         -o BatchMode=yes
         -o ConnectTimeout=6
-        -o StrictHostKeyChecking=accept-new
         -o ControlMaster=auto
         -o ControlPersist=60
-        -o "ControlPath=${SSH_CONTROL_DIR}/ctrl-%r@%h:%p"
     )
+    if [ "${ADB_SSH_ISOLATED}" -eq 1 ]; then
+        SSH_OPTS+=(
+            -o StrictHostKeyChecking=no
+            -o UserKnownHostsFile=/dev/null
+            -o LogLevel=ERROR
+            -o "ControlPath=${SSH_CONTROL_DIR}/ctrl-adb-$$-%r@%h:%p"
+        )
+    else
+        SSH_OPTS+=(
+            -o StrictHostKeyChecking=accept-new
+            -o "ControlPath=${SSH_CONTROL_DIR}/ctrl-%r@%h:%p"
+        )
+    fi
 fi
 
 exec_remote() {
     local cmd="$*"
-    if [ "$LOCAL_MODE" -eq 1 ]; then
-        if [ "$LOCAL_TRANSPORT" = "host-exec" ]; then
-            printf '%s\n' "$cmd" | /usr/local/bin/host-exec /system/bin/sh -s
-        else
-            /system/bin/sh -c "$cmd"
-        fi
-    else
-        printf '%s\n' "$cmd" | ssh "${SSH_OPTS[@]}" "$SSH_TARGET" "host-exec /system/bin/sh -s"
-    fi
+    case "$TRANSPORT" in
+        local)
+            if [ "$LOCAL_TRANSPORT" = "host-exec" ]; then
+                printf '%s\n' "$cmd" | /usr/local/bin/host-exec /system/bin/sh -s
+            else
+                /system/bin/sh -c "$cmd"
+            fi
+            ;;
+        ssh)
+            printf '%s\n' "$cmd" | ssh "${SSH_OPTS[@]}" "$SSH_TARGET" "host-exec /system/bin/sh -s"
+            ;;
+        adb)
+            printf '%s\n' "$cmd" | adb -s "${ADB_SERIAL}" shell "su -c '/system/bin/sh -s'"
+            ;;
+    esac
 }
 
 push_file() {
     local src="$1"
     local dst="$2"
     local mode="$3"
-    local dst_dir
+    local dst_dir tmp_remote
     dst_dir="$(dirname "$dst")"
-    if [ "$LOCAL_MODE" -eq 1 ]; then
-        if [ "$LOCAL_TRANSPORT" = "host-exec" ]; then
-            /usr/local/bin/host-exec /system/bin/sh -c \
-                "mkdir -p '${dst_dir}' && cat > '${dst}.new' && chmod ${mode} '${dst}.new' && mv -f '${dst}.new' '${dst}'" \
+    case "$TRANSPORT" in
+        local)
+            if [ "$LOCAL_TRANSPORT" = "host-exec" ]; then
+                /usr/local/bin/host-exec /system/bin/sh -c \
+                    "mkdir -p '${dst_dir}' && cat > '${dst}.new' && chmod ${mode} '${dst}.new' && mv -f '${dst}.new' '${dst}'" \
+                    < "$src"
+            else
+                mkdir -p "$dst_dir"
+                cp -f "$src" "${dst}.new"
+                chmod "$mode" "${dst}.new"
+                mv -f "${dst}.new" "$dst"
+            fi
+            ;;
+        ssh)
+            ssh "${SSH_OPTS[@]}" "$SSH_TARGET" \
+                "host-exec /system/bin/sh -c 'mkdir -p \"${dst_dir}\" && cat > \"${dst}.new\" && chmod ${mode} \"${dst}.new\" && mv -f \"${dst}.new\" \"${dst}\"'" \
                 < "$src"
-        else
-            mkdir -p "$dst_dir"
-            cp -f "$src" "${dst}.new"
-            chmod "$mode" "${dst}.new"
-            mv -f "${dst}.new" "$dst"
-        fi
-    else
-        ssh "${SSH_OPTS[@]}" "$SSH_TARGET" \
-            "host-exec /system/bin/sh -c 'mkdir -p \"${dst_dir}\" && cat > \"${dst}.new\" && chmod ${mode} \"${dst}.new\" && mv -f \"${dst}.new\" \"${dst}\"'" \
-            < "$src"
-    fi
+            ;;
+        adb)
+            tmp_remote="/data/local/tmp/sideveil_proxy_file_$$"
+            adb -s "${ADB_SERIAL}" push "$src" "$tmp_remote" >/dev/null
+            exec_remote "mkdir -p '${dst_dir}' && cp -f '${tmp_remote}' '${dst}.new' && chmod ${mode} '${dst}.new' && mv -f '${dst}.new' '${dst}' && rm -f '${tmp_remote}'"
+            ;;
+    esac
 }
 
 push_dir() {
     local src_dir="$1"
     local dst_dir="$2"
-    if [ "$LOCAL_MODE" -eq 1 ]; then
-        if [ "$LOCAL_TRANSPORT" = "host-exec" ]; then
+    local local_tar remote_tar
+    case "$TRANSPORT" in
+        local)
+            if [ "$LOCAL_TRANSPORT" = "host-exec" ]; then
+                tar -C "$src_dir" -cf - . \
+                    | /usr/local/bin/host-exec /system/bin/sh -c \
+                        "rm -rf '${dst_dir}' && mkdir -p '${dst_dir}' && tar -C '${dst_dir}' -xf -"
+            else
+                rm -rf "$dst_dir"
+                mkdir -p "$dst_dir"
+                cp -rf "${src_dir}"/. "${dst_dir}/"
+            fi
+            ;;
+        ssh)
             tar -C "$src_dir" -cf - . \
-                | /usr/local/bin/host-exec /system/bin/sh -c \
-                    "rm -rf '${dst_dir}' && mkdir -p '${dst_dir}' && tar -C '${dst_dir}' -xf -"
-        else
-            rm -rf "$dst_dir"
-            mkdir -p "$dst_dir"
-            cp -rf "${src_dir}"/. "${dst_dir}/"
-        fi
-    else
-        tar -C "$src_dir" -cf - . \
-            | ssh "${SSH_OPTS[@]}" "$SSH_TARGET" \
-                "host-exec /system/bin/sh -c 'rm -rf \"${dst_dir}\" && mkdir -p \"${dst_dir}\" && tar -C \"${dst_dir}\" -xf -'"
-    fi
+                | ssh "${SSH_OPTS[@]}" "$SSH_TARGET" \
+                    "host-exec /system/bin/sh -c 'rm -rf \"${dst_dir}\" && mkdir -p \"${dst_dir}\" && tar -C \"${dst_dir}\" -xf -'"
+            ;;
+        adb)
+            local_tar="$(mktemp)"
+            TMP_FILES+=("$local_tar")
+            remote_tar="/data/local/tmp/sideveil_proxy_dir_$$.tar"
+            tar -C "$src_dir" -cf "$local_tar" .
+            adb -s "${ADB_SERIAL}" push "$local_tar" "$remote_tar" >/dev/null
+            exec_remote "rm -rf '${dst_dir}' && mkdir -p '${dst_dir}' && tar -C '${dst_dir}' -xf '${remote_tar}' && rm -f '${remote_tar}'"
+            rm -f "$local_tar"
+            ;;
+    esac
 }
 
 # 1. Local builds
@@ -179,18 +265,22 @@ if [ "$DEPLOY_MODE" = "full" ] || [ "$DEPLOY_MODE" = "webui" ]; then
     exec_remote "if [ -x /data/adb/modules/sideveil/bin/sideveil-ctl ]; then /data/adb/modules/sideveil/bin/sideveil-ctl plugins reload 2>/dev/null || true; else am force-stop pochita.sideveil.host 2>/dev/null || true; fi"
 fi
 
-# 3. Deploy Daemon
+# 3. Deploy Daemon & Restart Supervisor
 if [ "$DEPLOY_MODE" = "full" ] || [ "$DEPLOY_MODE" = "daemon" ]; then
-    echo "[*] Deploying sideveil-proxy-daemon to ${REMOTE_MOD_DIR}/bin/..."
-    exec_remote "pkill -TERM -x sideveil-proxy- 2>/dev/null || true"
-    sleep 0.3
-    exec_remote "pkill -KILL -x sideveil-proxy- 2>/dev/null || true"
-
+    echo "[*] Deploying service.sh and sideveil-proxy-daemon to ${REMOTE_MOD_DIR}..."
+    push_file "${SCRIPT_DIR}/service.sh" "${REMOTE_MOD_DIR}/service.sh" 0755
     push_file "${SCRIPT_DIR}/bin/sideveil-proxy-daemon" "${REMOTE_MOD_DIR}/bin/sideveil-proxy-daemon" 0755
 
-    echo "[*] Restarting sideveil-proxy-daemon..."
+    echo "[*] Restarting SideVeil Proxy supervisor in root cgroup..."
     exec_remote "mkdir -p '${REMOTE_DATA_DIR}' && chown 0:0 '${REMOTE_DATA_DIR}' && chmod 0700 '${REMOTE_DATA_DIR}'"
-    exec_remote "nohup '${REMOTE_MOD_DIR}/bin/sideveil-proxy-daemon' --hub-socket /data/system/sideveil/run/hub.sock --data-dir '${REMOTE_DATA_DIR}' --mihomo-bin '${REMOTE_MOD_DIR}/bin/mihomo' >/dev/null 2>&1 </dev/null &"
+    RESTART_CMD="$(cat <<EOF
+for cg in /sys/fs/cgroup/cgroup.procs /dev/cpuctl/cgroup.procs /dev/cpuset/cgroup.procs; do
+    [ -w "\$cg" ] && printf '%s\n' "\$\$" > "\$cg" 2>/dev/null || true
+done
+nohup /system/bin/sh "${REMOTE_MOD_DIR}/service.sh" --now >/dev/null 2>&1 </dev/null &
+EOF
+)"
+    exec_remote "${RESTART_CMD}"
 fi
 
 echo "[+] Hot-reload completed successfully."
