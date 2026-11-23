@@ -1,0 +1,20 @@
+# Build and packaging outputs
+out/
+cache/
+bin/
+*.zip
+*.tar.gz
+
+# Daemon build artifacts
+daemon/target/
+
+# WebUI dependencies and build outputs
+webui/node_modules/
+webui/dist/
+plugin/web/
+
+# Editor and OS files
+*.tmp
+*.swp
+*~
+.DS_Store

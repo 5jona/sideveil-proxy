@@ -1,0 +1,9 @@
+@import "@pochita/ui/styles.css";
+@source "./";
+@source "../main.tsx";
+
+.proxy-node-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 58px;
+  contain: layout style;
+}
