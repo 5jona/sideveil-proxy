@@ -1,5 +1,6 @@
 import type { BridgeOptions } from '@pochita/bridge';
 import {
+  resolvePluginOrigin,
   SideVeilPluginProvider,
   useContainerAction,
   usePluginBackendState,
@@ -151,7 +152,7 @@ export function ProxyPluginApp() {
     const mocks = createMockProxyHandlers();
     return {
       allowUrlOverride: false,
-      allowedOrigins: [`https://${PROXY_PLUGIN_MANIFEST.id}.plugins.sideveil.local`],
+      allowedOrigins: [resolvePluginOrigin(PROXY_PLUGIN_MANIFEST.id)],
       mockNamespace: 'sideveil-proxy',
       onMockRpc: mocks.onMockRpc,
       onMockPluginInvoke: mocks.onMockPluginInvoke,

@@ -71,7 +71,7 @@ export function createMockProxyHandlers(): MockProxyHandlers {
     lastError: null,
     fallbackActive: false,
     mixedPort: 7890,
-    autoUpdateHours: 12,
+    autoUpdateHours: 24,
   };
 
   let subscriptions: SubscriptionSummary[] = [
@@ -259,10 +259,7 @@ export function createMockProxyHandlers(): MockProxyHandlers {
         const target = subscriptions.find((item) => item.id === id);
         if (!target) throw new Error(`未找到订阅: ${id}`);
         status.activeSubscriptionId = target.id;
-        return {
-          subscriptions: cloneSubscriptions(subscriptions),
-          activeId: status.activeSubscriptionId,
-        } satisfies SubscriptionListResponse;
+        return { ...status } satisfies ProxyStatusResponse;
       }
 
       case RPC_METHODS.SUBSCRIPTION_DELETE: {
@@ -360,7 +357,7 @@ export function createMockProxyHandlers(): MockProxyHandlers {
 
   const onMockRpc: MockRpcHandler = (method, params) => {
     if (method === 'config.get') {
-      return { themeId: 'coloros-glass', colorMode: 'system', surfaceMode: 'native-glass' };
+      return { panel: { themeId: 'coloros-glass', colorMode: 'system' } };
     }
     if (method === 'haptics.trigger') return { ok: true };
     return onMockPluginInvoke(method, params);

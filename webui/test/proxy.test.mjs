@@ -33,13 +33,19 @@ test('formatBytes, formatExpireDate, and delayTone pure helpers', () => {
 });
 
 test('createMockProxyHandlers end-to-end RPC workflow', () => {
-  const { onMockPluginInvoke } = createMockProxyHandlers();
+  const { onMockRpc, onMockPluginInvoke } = createMockProxyHandlers();
+
+  const hostConfig = onMockRpc('config.get');
+  assert.deepEqual(hostConfig, {
+    panel: { themeId: 'coloros-glass', colorMode: 'system' },
+  });
 
   const initialStatus = onMockPluginInvoke(RPC_METHODS.PROXY_GET_STATUS);
   assert.equal(initialStatus.running, true);
   assert.equal(initialStatus.proxyMode, 'rule');
   assert.equal(initialStatus.routingMode, 'tun');
   assert.equal(initialStatus.mixedPort, 7890);
+  assert.equal(initialStatus.autoUpdateHours, 24);
 
   // Import a synthetic subscription URL and verify redaction
   const importRes = onMockPluginInvoke(RPC_METHODS.SUBSCRIPTION_IMPORT, {
@@ -61,7 +67,8 @@ test('createMockProxyHandlers end-to-end RPC workflow', () => {
   const selectSubRes = onMockPluginInvoke(RPC_METHODS.SUBSCRIPTION_SELECT, {
     id: 'sub-demo-a',
   });
-  assert.equal(selectSubRes.activeId, 'sub-demo-a');
+  assert.equal(selectSubRes.activeSubscriptionId, 'sub-demo-a');
+  assert.equal(selectSubRes.running, true);
 
   const deleteSubRes = onMockPluginInvoke(RPC_METHODS.SUBSCRIPTION_DELETE, {
     id: importRes.subscription.id,

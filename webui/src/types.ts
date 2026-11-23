@@ -100,7 +100,7 @@ export interface SubscriptionRefreshResponse {
 
 export interface NodesListResponse {
   groups: ProxyGroupView[];
-  live?: boolean;
+  live: boolean;
   updatedAtMs: number;
 }
 

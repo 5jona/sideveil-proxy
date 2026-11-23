@@ -15,7 +15,7 @@ export const PROXY_PLUGIN_MANIFEST: PluginManifest = {
   },
   entry: 'web/index.html',
   backend: 'uds-native',
-  capabilities: ['haptics', 'toast', 'clipboard'],
+  capabilities: ['haptics'],
   surface: {
     backdrop: 'native-glass',
     presentation: 'drawer',
