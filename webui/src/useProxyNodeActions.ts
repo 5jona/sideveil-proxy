@@ -4,6 +4,13 @@
 
 import { type RefObject, useCallback, useMemo, useRef, useState } from 'react';
 import { formatProxyError } from './errors.ts';
+import {
+  loadGroupPrefs,
+  type ProxyGroupPrefs,
+  rememberSelectedGroup,
+  resolveSelectedGroup,
+  saveGroupPrefs,
+} from './groupPrefs.ts';
 import { patchGroupDelays, patchNodeDelay, patchSelectedNode } from './nodeState.ts';
 import type {
   NodesListResponse,
@@ -41,7 +48,14 @@ export function useProxyNodeActions({
 }: NodeActionDeps) {
   const [groups, setGroups] = useState<ProxyGroupView[]>([]);
   const [nodesLive, setNodesLive] = useState(false);
+  const prefsRef = useRef<ProxyGroupPrefs | null>(null);
+  if (prefsRef.current === null) {
+    prefsRef.current = loadGroupPrefs();
+  }
   const [selectedGroupName, setSelectedGroupName] = useState<string | null>(null);
+  const [sortByDelay, setSortByDelay] = useState<boolean>(
+    () => prefsRef.current?.sortByDelay ?? false,
+  );
   const [testingNodes, setTestingNodes] = useState<ReadonlySet<string>>(() => new Set());
   const [testingGroup, setTestingGroup] = useState<string | null>(null);
 
@@ -52,22 +66,43 @@ export function useProxyNodeActions({
 
   const testingNode = useMemo(() => testingNodes.values().next().value ?? null, [testingNodes]);
 
-  const applyNodesList = useCallback((res: NodesListResponse | null | undefined) => {
-    if (!res || !Array.isArray(res.groups)) return;
-    setGroups(res.groups);
-    setNodesLive(res.live);
-    setSelectedGroupName((prev) =>
-      prev && res.groups.some((g) => g.name === prev) ? prev : (res.groups[0]?.name ?? null),
-    );
-  }, []);
+  const applyNodesList = useCallback(
+    (res: NodesListResponse | null | undefined, subscriptionId?: string | null) => {
+      if (!res || !Array.isArray(res.groups)) return;
+      const effectiveSubId =
+        subscriptionId !== undefined ? subscriptionId : statusRef.current.activeSubscriptionId;
+      const prefs = prefsRef.current ?? loadGroupPrefs();
+      prefsRef.current = prefs;
+      setGroups(res.groups);
+      setNodesLive(res.live);
+      setSelectedGroupName((prev) => resolveSelectedGroup(res.groups, prev, prefs, effectiveSubId));
+    },
+    [statusRef],
+  );
 
   const handleSelectGroup = useCallback(
     (name: string) => {
       void triggerHaptic('tick');
       setSelectedGroupName(name);
+      const current = prefsRef.current ?? loadGroupPrefs();
+      const updated = rememberSelectedGroup(current, statusRef.current.activeSubscriptionId, name);
+      prefsRef.current = updated;
+      saveGroupPrefs(updated);
     },
-    [triggerHaptic],
+    [statusRef, triggerHaptic],
   );
+
+  const handleToggleSortByDelay = useCallback(() => {
+    void triggerHaptic('tick');
+    setSortByDelay((prev) => {
+      const next = !prev;
+      const current = prefsRef.current ?? loadGroupPrefs();
+      const updated: ProxyGroupPrefs = { ...current, sortByDelay: next };
+      prefsRef.current = updated;
+      saveGroupPrefs(updated);
+      return next;
+    });
+  }, [triggerHaptic]);
 
   const handleSelectNode = useCallback(
     (group: string, node: string) => {
@@ -164,11 +199,13 @@ export function useProxyNodeActions({
     nodesLive,
     setNodesLive,
     selectedGroupName,
+    sortByDelay,
     testingNode,
     testingNodes,
     testingGroup,
     applyNodesList,
     handleSelectGroup,
+    handleToggleSortByDelay,
     handleSelectNode,
     handleTestNodeDelay,
     handleTestGroupDelay,

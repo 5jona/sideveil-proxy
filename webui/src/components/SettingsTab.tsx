@@ -12,7 +12,15 @@ import {
   SettingRow,
 } from '@pochita/ui';
 import { RotateCcw, ShieldAlert } from 'lucide-react';
-import type { ProxyStatusResponse, RoutingMode } from '../types.ts';
+import type {
+  ProxySettingsResponse,
+  ProxyStatusResponse,
+  RoutingMode,
+  UpdateAdvancedConfigParams,
+  UpdateSmartToggleParams,
+} from '../types.ts';
+import { AdvancedProxyCard } from './AdvancedProxyCard.tsx';
+import { SmartToggleCard } from './SmartToggleCard.tsx';
 
 const ROUTING_MODE_OPTIONS: readonly SegmentedControlOption<RoutingMode>[] = [
   { value: 'tun', label: 'TUN 透明接管' },
@@ -22,18 +30,35 @@ const ROUTING_MODE_OPTIONS: readonly SegmentedControlOption<RoutingMode>[] = [
 /** Props for {@link SettingsTab}. */
 export interface SettingsTabProps {
   status: ProxyStatusResponse;
+  settings: ProxySettingsResponse;
   busy?: boolean;
+  savingAdvanced?: boolean;
+  savingSmartToggle?: boolean;
+  evaluatingSmart?: boolean;
   onChangeRoutingMode: (routingMode: RoutingMode) => void;
+  onUpdateAdvancedConfig: (patch: UpdateAdvancedConfigParams) => Promise<void> | void;
+  onUpdateSmartToggle: (
+    patch: UpdateSmartToggleParams,
+    toastMessage?: string,
+  ) => Promise<void> | void;
+  onEvaluateSmartToggle: () => Promise<void> | void;
   onRollbackNetwork: () => void;
 }
 
 /**
- * Renders the proxy routing and emergency recovery settings tab.
+ * Renders the proxy routing, smart environment toggle, advanced Mihomo config, and recovery tab.
  */
 export function SettingsTab({
   status,
+  settings,
   busy = false,
+  savingAdvanced = false,
+  savingSmartToggle = false,
+  evaluatingSmart = false,
   onChangeRoutingMode,
+  onUpdateAdvancedConfig,
+  onUpdateSmartToggle,
+  onEvaluateSmartToggle,
   onRollbackNetwork,
 }: SettingsTabProps) {
   return (
@@ -60,6 +85,23 @@ export function SettingsTab({
           DNS，确保代理进程重启或切换配置时永不锁死宿主机网络。
         </p>
       </Card>
+
+      <SmartToggleCard
+        smartToggle={settings.smartToggle}
+        smartState={settings.smartState}
+        busy={busy}
+        saving={savingSmartToggle}
+        evaluating={evaluatingSmart}
+        onUpdateSmartToggle={onUpdateSmartToggle}
+        onEvaluateSmartToggle={onEvaluateSmartToggle}
+      />
+
+      <AdvancedProxyCard
+        advanced={settings.advanced}
+        busy={busy}
+        saving={savingAdvanced}
+        onUpdateAdvancedConfig={onUpdateAdvancedConfig}
+      />
 
       <Card className="flex flex-col gap-2 p-3">
         <SettingRow

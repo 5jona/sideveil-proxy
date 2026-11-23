@@ -19,6 +19,7 @@ import {
 } from './types.ts';
 import { useProxyNodeActions } from './useProxyNodeActions.ts';
 import { useProxyRpc, useTypedProxyEvent } from './useProxyRpc.ts';
+import { useProxySettingsActions } from './useProxySettingsActions.ts';
 import { useProxySubscriptionActions } from './useProxySubscriptionActions.ts';
 
 const INITIAL_STATUS: ProxyStatusResponse = {
@@ -88,16 +89,35 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
     (res: SubscriptionListResponse | null | undefined, allowStatusPatch: boolean) => void
   >(() => {});
 
+  const refreshStatusOnly = useCallback(async () => {
+    const statusRes = await rpc.getStatus();
+    if (mountedRef.current && statusRes) {
+      commitStatus(statusRes);
+      if (!statusRes.running) nodes.setNodesLive(false);
+    }
+  }, [commitStatus, nodes, rpc]);
+
+  const settingsActions = useProxySettingsActions({
+    mountedRef,
+    triggerHaptic,
+    pushToast,
+    refreshStatus: refreshStatusOnly,
+    updateAdvancedConfig: rpc.updateAdvancedConfig,
+    updateSmartToggle: rpc.updateSmartToggle,
+    evaluateSmartToggle: rpc.evaluateSmartToggle,
+  });
+
   const refreshAll = useCallback(
     async (silent = false) => {
       const gen = ++refreshGenRef.current;
       const statusEpochAtStart = statusEpochRef.current;
       const groupsEpochAtStart = groupsEpochRef.current;
       try {
-        const [statusRes, subRes, nodesRes] = await Promise.all([
+        const [statusRes, subRes, nodesRes, settingsRes] = await Promise.all([
           rpc.getStatus(),
           rpc.listSubscriptions(),
           rpc.listNodes(),
+          rpc.getSettings(),
         ]);
         if (!mountedRef.current || gen !== refreshGenRef.current) return;
         const statusUnchanged = statusEpochRef.current === statusEpochAtStart;
@@ -107,13 +127,14 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
         }
         applySubListRef.current(subRes, statusUnchanged);
         if (groupsEpochRef.current === groupsEpochAtStart) {
-          nodes.applyNodesList(nodesRes);
+          nodes.applyNodesList(nodesRes, statusRes?.activeSubscriptionId ?? subRes?.activeId);
         }
+        settingsActions.applySettings(settingsRes);
       } catch (err) {
         if (!silent) throw err;
       }
     },
-    [nodes.applyNodesList, rpc],
+    [nodes.applyNodesList, rpc, settingsActions.applySettings],
   );
 
   const subs = useProxySubscriptionActions({
@@ -248,6 +269,7 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
   return {
     ...nodes,
     ...subs,
+    ...settingsActions,
     status,
     hasSubscription: status.activeSubscriptionId != null,
     activeSubscriptionName,
