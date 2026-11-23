@@ -6,11 +6,33 @@ use proxy_core::rpc::{
     TestGroupDelayParams, TestGroupDelayResponse,
 };
 use proxy_core::state::{load_subscription_yaml, save_state};
+use proxy_core::subscription::validate_subscription_url;
 use proxy_core::types::ProxyGroupView;
 use proxy_core::{DEFAULT_DELAY_TEST_URL, DEFAULT_DELAY_TIMEOUT_MS};
 use serde_json::Value;
 
-use super::{ERR_INTERNAL, ProxyController, now_ms, parse_params, to_value};
+use super::{ERR_INTERNAL, ERR_INVALID_PARAMS, ProxyController, now_ms, parse_params, to_value};
+
+const MIN_DELAY_TIMEOUT_MS: u32 = 500;
+const MAX_DELAY_TIMEOUT_MS: u32 = 15_000;
+
+fn resolve_delay_probe_args(
+    raw_url: Option<&str>,
+    raw_timeout_ms: Option<u32>,
+) -> Result<(&str, u32), (i32, String)> {
+    let url = match raw_url.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => {
+            validate_subscription_url(custom)
+                .map_err(|e| (ERR_INVALID_PARAMS, format!("invalid delay probe URL: {e}")))?;
+            custom
+        }
+        None => DEFAULT_DELAY_TEST_URL,
+    };
+    let timeout_ms = raw_timeout_ms
+        .unwrap_or(DEFAULT_DELAY_TIMEOUT_MS)
+        .clamp(MIN_DELAY_TIMEOUT_MS, MAX_DELAY_TIMEOUT_MS);
+    Ok((url, timeout_ms))
+}
 
 impl ProxyController {
     pub(super) async fn load_current_groups(&self) -> Result<(Vec<ProxyGroupView>, bool), String> {
@@ -98,6 +120,7 @@ impl ProxyController {
 
     pub(super) async fn rpc_test_delay(&self, params: Value) -> Result<Value, (i32, String)> {
         let p: TestDelayParams = parse_params(params)?;
+        let (url, timeout_ms) = resolve_delay_probe_args(p.url.as_deref(), p.timeout_ms)?;
         let client = self
             .inner
             .lock()
@@ -105,12 +128,10 @@ impl ProxyController {
             .api
             .clone()
             .ok_or_else(|| (ERR_INTERNAL, "proxy core is not running".to_owned()))?;
-        let url = p.url.as_deref().unwrap_or(DEFAULT_DELAY_TEST_URL);
-        let timeout_ms = p.timeout_ms.unwrap_or(DEFAULT_DELAY_TIMEOUT_MS);
         let resp = match client.test_node_delay(&p.node, url, timeout_ms).await {
-            Ok(delay) => TestDelayResponse {
+            Ok(delay_ms) => TestDelayResponse {
                 node: p.node,
-                delay_ms: Some(delay),
+                delay_ms,
                 error: None,
             },
             Err(err) => TestDelayResponse {
@@ -124,6 +145,7 @@ impl ProxyController {
 
     pub(super) async fn rpc_test_group_delay(&self, params: Value) -> Result<Value, (i32, String)> {
         let p: TestGroupDelayParams = parse_params(params)?;
+        let (url, timeout_ms) = resolve_delay_probe_args(p.url.as_deref(), p.timeout_ms)?;
         let client = self
             .inner
             .lock()
@@ -131,8 +153,6 @@ impl ProxyController {
             .api
             .clone()
             .ok_or_else(|| (ERR_INTERNAL, "proxy core is not running".to_owned()))?;
-        let url = p.url.as_deref().unwrap_or(DEFAULT_DELAY_TEST_URL);
-        let timeout_ms = p.timeout_ms.unwrap_or(DEFAULT_DELAY_TIMEOUT_MS);
         let delays = client
             .test_group_delay(&p.group, url, timeout_ms)
             .await
@@ -193,16 +213,20 @@ proxy-groups:
         }
     }
 
-    async fn import_sub(ctrl: &Arc<ProxyController>, name: &str, yaml: &str) -> String {
-        let val = ctrl
-            .handle_rpc(rpc_req(
-                1,
-                methods::SUBSCRIPTION_IMPORT,
-                Some(json!({ "name": name, "rawYaml": yaml })),
-            ))
+    async fn call_ok(ctrl: &Arc<ProxyController>, method: &str, params: Option<Value>) -> Value {
+        ctrl.handle_rpc(rpc_req(1, method, params))
             .await
             .result
-            .expect("import subscription");
+            .expect(method)
+    }
+
+    async fn import_sub(ctrl: &Arc<ProxyController>, name: &str, yaml: &str) -> String {
+        let val = call_ok(
+            ctrl,
+            methods::SUBSCRIPTION_IMPORT,
+            Some(json!({ "name": name, "rawYaml": yaml })),
+        )
+        .await;
         let resp: SubscriptionImportResponse = serde_json::from_value(val).expect("decode import");
         resp.subscription.id
     }
@@ -288,28 +312,22 @@ proxy-groups:
 
         let primary_id = import_sub(&ctrl, "Sub-A", SUB_A_YAML).await;
         let _ = rx.try_recv();
-        let _ = ctrl
-            .handle_rpc(rpc_req(
-                1,
-                methods::NODES_SELECT,
-                Some(json!({ "group": "Zeta-Main", "node": "Node-A2" })),
-            ))
-            .await
-            .result
-            .expect("select node");
+        call_ok(
+            &ctrl,
+            methods::NODES_SELECT,
+            Some(json!({ "group": "Zeta-Main", "node": "Node-A2" })),
+        )
+        .await;
 
         let secondary_id = import_sub(&ctrl, "Sub-B", SUB_B_YAML).await;
         let _ = rx.try_recv();
 
-        let _ = ctrl
-            .handle_rpc(rpc_req(
-                2,
-                methods::SUBSCRIPTION_SELECT,
-                Some(json!({ "id": secondary_id })),
-            ))
-            .await
-            .result
-            .expect("select secondary");
+        call_ok(
+            &ctrl,
+            methods::SUBSCRIPTION_SELECT,
+            Some(json!({ "id": secondary_id })),
+        )
+        .await;
         assert!(
             load_state(&data_dir)
                 .expect("state")
@@ -327,24 +345,18 @@ proxy-groups:
         assert!(!switched_groups.live);
         assert_eq!(switched_groups.groups[0].name, "Beta-Main");
 
-        let _ = ctrl
-            .handle_rpc(rpc_req(
-                3,
-                methods::NODES_SELECT,
-                Some(json!({ "group": "Beta-Main", "node": "DIRECT" })),
-            ))
-            .await
-            .result
-            .expect("select beta node");
-        let _ = ctrl
-            .handle_rpc(rpc_req(
-                4,
-                methods::SUBSCRIPTION_DELETE,
-                Some(json!({ "id": secondary_id })),
-            ))
-            .await
-            .result
-            .expect("delete secondary");
+        call_ok(
+            &ctrl,
+            methods::NODES_SELECT,
+            Some(json!({ "group": "Beta-Main", "node": "DIRECT" })),
+        )
+        .await;
+        call_ok(
+            &ctrl,
+            methods::SUBSCRIPTION_DELETE,
+            Some(json!({ "id": secondary_id })),
+        )
+        .await;
 
         let after_del = load_state(&data_dir).expect("state after delete");
         assert_eq!(
@@ -352,11 +364,29 @@ proxy-groups:
             Some(primary_id.as_str())
         );
         assert!(after_del.selected_nodes.is_empty());
+        assert_eq!(
+            rx.try_recv().expect("status event after delete").event,
+            events::STATUS_CHANGED
+        );
         let ev_del = rx.try_recv().expect("groups event after delete");
         assert_eq!(ev_del.event, events::GROUPS_UPDATED);
         let a_groups: NodesListResponse =
             serde_json::from_value(ev_del.payload.expect("payload")).expect("decode");
         assert_eq!(a_groups.groups[0].name, "Zeta-Main");
         let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn delay_probe_args_clamp_timeout_and_validate_url() {
+        assert_eq!(
+            resolve_delay_probe_args(None, Some(10)).expect("min clamp"),
+            (DEFAULT_DELAY_TEST_URL, MIN_DELAY_TIMEOUT_MS)
+        );
+        assert_eq!(
+            resolve_delay_probe_args(Some("https://probe.example.invalid/204"), Some(99_000))
+                .expect("max clamp"),
+            ("https://probe.example.invalid/204", MAX_DELAY_TIMEOUT_MS)
+        );
+        assert!(resolve_delay_probe_args(Some("file:///etc/passwd"), None).is_err());
     }
 }

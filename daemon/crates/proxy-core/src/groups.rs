@@ -145,7 +145,7 @@ fn build_static_group(
         .get(name)
         .cloned()
         .unwrap_or_else(|| "Selector".to_owned());
-    let selectable = matches!(group_type.as_str(), "Selector" | "Fallback");
+    let selectable = group_type == "Selector";
     let members = collect_group_members(map, proxy_order);
     let nodes = members
         .iter()
@@ -300,6 +300,7 @@ proxies:
 proxy-groups:
   - { name: "主力分组", type: select, proxies: ["自动选择", "新加坡-固定IP-mieru-4", "新加坡-固定IP-anyt-1", DIRECT] }
   - { name: "自动选择", type: url-test, include-all-proxies: true }
+  - { name: "故障转移", type: fallback, proxies: ["新加坡-固定IP-mieru-4", "日本-HY2-1"] }
 "#;
 
     #[test]
@@ -308,7 +309,7 @@ proxy-groups:
         saved.insert("主力分组".to_owned(), "新加坡-固定IP-anyt-1".to_owned());
 
         let groups = parse_static_groups(SAMPLE_YAML, &saved).expect("static groups");
-        assert_eq!(groups.len(), 2);
+        assert_eq!(groups.len(), 3);
         assert_eq!(groups[0].name, "主力分组");
         assert_eq!(groups[0].group_type, "Selector");
         assert!(groups[0].selectable);
@@ -324,9 +325,17 @@ proxy-groups:
         assert_eq!(groups[1].nodes.len(), 3);
         assert_eq!(groups[1].nodes[2].protocol, "Hysteria2");
 
+        assert_eq!(groups[2].name, "故障转移");
+        assert_eq!(groups[2].group_type, "Fallback");
+        assert!(!groups[2].selectable);
+
         assert_eq!(
             extract_group_order(SAMPLE_YAML),
-            vec!["主力分组".to_owned(), "自动选择".to_owned()]
+            vec![
+                "主力分组".to_owned(),
+                "自动选择".to_owned(),
+                "故障转移".to_owned()
+            ]
         );
     }
 }

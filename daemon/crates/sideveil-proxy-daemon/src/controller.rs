@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use proxy_core::PLUGIN_ID;
 use proxy_core::rpc::{
     NodesListResponse, SetAutoUpdateParams, SetEnabledParams, SetModeParams, SetRoutingModeParams,
     events, methods,
@@ -31,6 +32,8 @@ pub(super) const ERR_INTERNAL: i32 = -32000;
 pub(super) struct RuntimeSlot {
     pub(super) state: PersistedState,
     pub(super) proc: Option<ManagedMihomo>,
+    pub(super) proc_generation: Option<u64>,
+    pub(super) next_generation: u64,
     pub(super) api: Option<MihomoApiClient>,
     pub(super) controller_secret: Option<String>,
     pub(super) core_version: Option<String>,
@@ -42,6 +45,8 @@ pub(super) struct RuntimeSlot {
 pub struct ProxyController {
     pub(super) data_dir: PathBuf,
     pub(super) mihomo_bin: PathBuf,
+    /// Serializes core start/stop/reload, routing transitions, and crash recovery.
+    pub(super) lifecycle_lock: Mutex<()>,
     pub(super) inner: Mutex<RuntimeSlot>,
     events_tx: broadcast::Sender<HostEventEnvelope>,
     pub(super) seq: AtomicU32,
@@ -49,14 +54,23 @@ pub struct ProxyController {
 
 impl ProxyController {
     pub fn new(data_dir: PathBuf, mihomo_bin: PathBuf) -> Self {
-        let state = load_state(&data_dir).unwrap_or_default();
+        let state = match load_state(&data_dir) {
+            Ok(state) => state,
+            Err(err) => {
+                eprintln!("[{PLUGIN_ID}] failed to load persisted state, using defaults: {err}");
+                PersistedState::default()
+            }
+        };
         let (events_tx, _) = broadcast::channel(64);
         Self {
             data_dir,
             mihomo_bin,
+            lifecycle_lock: Mutex::new(()),
             inner: Mutex::new(RuntimeSlot {
                 state,
                 proc: None,
+                proc_generation: None,
+                next_generation: 0,
                 api: None,
                 controller_secret: None,
                 core_version: None,
@@ -73,18 +87,20 @@ impl ProxyController {
     }
 
     pub async fn startup_restore(self: &Arc<Self>) {
+        let life = self.lifecycle_lock.lock().await;
         let should_start = {
             let guard = self.inner.lock().await;
             guard.state.enabled && guard.state.active_subscription_id.is_some()
         };
-        if should_start && let Err(err) = self.start_core().await {
+        if should_start && let Err(err) = self.start_core_locked(&life).await {
             let mut guard = self.inner.lock().await;
             guard.last_error = Some(err);
         }
     }
 
     pub async fn shutdown(&self) {
-        self.stop_core().await;
+        let life = self.lifecycle_lock.lock().await;
+        self.stop_core_locked(&life).await;
     }
 
     pub async fn run_auto_refresh_loop(self: Arc<Self>, mut shutdown_rx: watch::Receiver<bool>) {
@@ -113,20 +129,7 @@ impl ProxyController {
             methods::PROXY_SET_MODE => self.rpc_set_mode(params).await,
             methods::PROXY_SET_ROUTING_MODE => self.rpc_set_routing_mode(params).await,
             methods::PROXY_SET_AUTO_UPDATE => self.rpc_set_auto_update(params).await,
-            methods::PROXY_ROLLBACK_NETWORK => {
-                self.stop_core().await;
-                let status = {
-                    let mut guard = self.inner.lock().await;
-                    guard.state.enabled = false;
-                    guard.fallback_active = false;
-                    guard.last_error = None;
-                    let _ = save_state(&self.data_dir, &guard.state);
-                    self.build_status(&guard)
-                };
-                self.emit_status(&status);
-                self.emit_current_groups().await;
-                Ok(to_value(&status))
-            }
+            methods::PROXY_ROLLBACK_NETWORK => Ok(self.rpc_rollback_network().await),
             methods::SUBSCRIPTION_LIST => Ok(self.rpc_list_subscriptions().await),
             methods::SUBSCRIPTION_IMPORT => self.rpc_import_subscription(params).await,
             methods::SUBSCRIPTION_REFRESH => self.rpc_refresh_subscription(params).await,
@@ -144,41 +147,64 @@ impl ProxyController {
         }
     }
 
+    async fn rpc_rollback_network(&self) -> Value {
+        let life = self.lifecycle_lock.lock().await;
+        self.stop_core_locked(&life).await;
+        let status = {
+            let mut guard = self.inner.lock().await;
+            guard.state.enabled = false;
+            guard.fallback_active = false;
+            guard.last_error = None;
+            self.persist_state_logged(&guard.state, "rollbackNetwork");
+            self.build_status(&guard)
+        };
+        drop(life);
+        self.emit_status(&status);
+        self.emit_current_groups().await;
+        to_value(&status)
+    }
+
     async fn rpc_set_enabled(self: &Arc<Self>, params: Value) -> Result<Value, (i32, String)> {
         let p: SetEnabledParams = parse_params(params)?;
+        let life = self.lifecycle_lock.lock().await;
         if p.enabled {
             {
                 let mut guard = self.inner.lock().await;
                 guard.state.enabled = true;
-                let _ = save_state(&self.data_dir, &guard.state);
+                save_state(&self.data_dir, &guard.state)
+                    .map_err(|e| (ERR_INTERNAL, e.to_string()))?;
             }
-            if let Err(err) = self.start_core().await {
-                let mut guard = self.inner.lock().await;
-                guard.state.enabled = false;
-                guard.last_error = Some(err.clone());
-                let _ = save_state(&self.data_dir, &guard.state);
-                let status = self.build_status(&guard);
-                drop(guard);
+            if let Err(err) = self.start_core_locked(&life).await {
+                let status = {
+                    let mut guard = self.inner.lock().await;
+                    guard.state.enabled = false;
+                    guard.last_error = Some(err.clone());
+                    self.persist_state_logged(&guard.state, "setEnabled failure rollback");
+                    self.build_status(&guard)
+                };
+                drop(life);
                 self.emit_status(&status);
                 return Err((ERR_INTERNAL, err));
             }
+            let status = self.get_status().await;
+            drop(life);
+            self.emit_status(&status);
+            Ok(to_value(&status))
         } else {
-            self.stop_core().await;
+            self.stop_core_locked(&life).await;
             let status = {
                 let mut guard = self.inner.lock().await;
                 guard.state.enabled = false;
                 guard.fallback_active = false;
                 guard.last_error = None;
-                let _ = save_state(&self.data_dir, &guard.state);
+                self.persist_state_logged(&guard.state, "setEnabled(false)");
                 self.build_status(&guard)
             };
+            drop(life);
             self.emit_status(&status);
             self.emit_current_groups().await;
-            return Ok(to_value(&status));
+            Ok(to_value(&status))
         }
-        let status = self.get_status().await;
-        self.emit_status(&status);
-        Ok(to_value(&status))
     }
 
     async fn rpc_set_mode(self: &Arc<Self>, params: Value) -> Result<Value, (i32, String)> {
@@ -186,7 +212,7 @@ impl ProxyController {
         let api = {
             let mut guard = self.inner.lock().await;
             guard.state.proxy_mode = p.mode;
-            let _ = save_state(&self.data_dir, &guard.state);
+            save_state(&self.data_dir, &guard.state).map_err(|e| (ERR_INTERNAL, e.to_string()))?;
             guard.api.clone()
         };
         if let Some(client) = api {
@@ -202,20 +228,22 @@ impl ProxyController {
 
     async fn rpc_set_routing_mode(self: &Arc<Self>, params: Value) -> Result<Value, (i32, String)> {
         let p: SetRoutingModeParams = parse_params(params)?;
+        let life = self.lifecycle_lock.lock().await;
         let was_running = {
             let mut guard = self.inner.lock().await;
             guard.state.routing_mode = p.routing_mode;
             guard.fallback_active = false;
-            let _ = save_state(&self.data_dir, &guard.state);
+            save_state(&self.data_dir, &guard.state).map_err(|e| (ERR_INTERNAL, e.to_string()))?;
             guard.proc.is_some()
         };
         if was_running {
-            self.stop_core().await;
-            if let Err(err) = self.start_core().await {
+            self.stop_core_locked(&life).await;
+            if let Err(err) = self.start_core_locked(&life).await {
                 return Err((ERR_INTERNAL, err));
             }
         }
         let status = self.get_status().await;
+        drop(life);
         self.emit_status(&status);
         Ok(to_value(&status))
     }
@@ -224,11 +252,17 @@ impl ProxyController {
         let p: SetAutoUpdateParams = parse_params(params)?;
         let mut guard = self.inner.lock().await;
         guard.state.auto_update_hours = p.hours;
-        let _ = save_state(&self.data_dir, &guard.state);
+        save_state(&self.data_dir, &guard.state).map_err(|e| (ERR_INTERNAL, e.to_string()))?;
         let status = self.build_status(&guard);
         drop(guard);
         self.emit_status(&status);
         Ok(to_value(&status))
+    }
+
+    pub(super) fn persist_state_logged(&self, state: &PersistedState, context: &str) {
+        if let Err(err) = save_state(&self.data_dir, state) {
+            eprintln!("[{PLUGIN_ID}] failed to persist state ({context}): {err}");
+        }
     }
 
     pub(super) async fn get_status(&self) -> ProxyStatusResponse {

@@ -1,59 +1,109 @@
-//! Zero-polling `pidfd` supervision for the managed `mihomo` child process.
-//! Guarantees `PR_SET_PDEATHSIG(SIGTERM)` on spawn and notifies the controller
-//! within milliseconds if `mihomo` exits unexpectedly.
+//! Zero-polling `pidfd` supervision and non-blocking `stderr` draining for `mihomo`.
+//! Guarantees `PR_SET_PDEATHSIG(SIGTERM)` on spawn, drains `stderr` into a bounded
+//! ring buffer to prevent 64 KiB pipe deadlocks, and notifies the controller on exit.
 
+use std::collections::VecDeque;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use tokio::io::unix::AsyncFd;
-use tokio::process::{Child, Command};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{Child, ChildStderr, Command};
 use tokio::sync::oneshot;
 
-#[derive(Debug)]
-struct PidFd {
-    inner: AsyncFd<OwnedFd>,
+const MAX_STDERR_LINES: usize = 64;
+const MAX_STDERR_BYTES: usize = 8 * 1024;
+const MAX_LINE_BYTES: usize = 1024;
+
+#[derive(Debug, Default)]
+struct StderrRing {
+    lines: VecDeque<String>,
+    total_bytes: usize,
 }
 
-impl PidFd {
-    fn open(pid: u32) -> io::Result<Self> {
-        let raw = open_pidfd_syscall(pid)?;
-        // SAFETY: `pidfd_open` returned a valid owned file descriptor on success.
-        #[allow(unsafe_code)]
-        let owned = unsafe { OwnedFd::from_raw_fd(raw) };
-        // SAFETY: `owned` is a newly opened non-blocking pidfd exclusively owned by this `AsyncFd`.
-        #[allow(unsafe_code)]
-        let inner = unsafe { AsyncFd::register(owned) }?;
-        Ok(Self { inner })
+impl StderrRing {
+    fn push(&mut self, raw: &str) {
+        let trimmed = raw.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            return;
+        }
+        let line = s_trunc(trimmed).to_owned();
+        while self.lines.len() >= MAX_STDERR_LINES
+            || (!self.lines.is_empty() && self.total_bytes + line.len() > MAX_STDERR_BYTES)
+        {
+            if let Some(old) = self.lines.pop_front() {
+                self.total_bytes = self.total_bytes.saturating_sub(old.len());
+            }
+        }
+        self.total_bytes += line.len();
+        self.lines.push_back(line);
     }
 
-    async fn wait_exit(&self) {
-        let _ = self.inner.readable().await;
+    fn snapshot(&self) -> String {
+        self.lines.iter().cloned().collect::<Vec<_>>().join(" | ")
     }
 }
 
-fn open_pidfd_syscall(pid: u32) -> io::Result<RawFd> {
-    let pid_arg = libc::c_long::from(pid);
-    // SAFETY: `SYS_pidfd_open` is a standard Linux 5.3+ syscall taking `(pid_t, unsigned int)`.
+fn s_trunc(s: &str) -> &str {
+    let mut end = s.len().min(MAX_LINE_BYTES);
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+async fn drain_stderr(stderr: ChildStderr, ring: Arc<StdMutex<StderrRing>>) {
+    let mut reader = BufReader::new(stderr);
+    let mut buf = Vec::with_capacity(256);
+    while let Ok(chunk) = reader.fill_buf().await {
+        if chunk.is_empty() {
+            if !buf.is_empty()
+                && let Ok(mut g) = ring.lock()
+            {
+                g.push(&String::from_utf8_lossy(&buf));
+            }
+            break;
+        }
+        let nl = chunk.iter().position(|&b| b == b'\n');
+        let take = nl.map_or(chunk.len(), |pos| pos + 1);
+        buf.extend_from_slice(&chunk[..MAX_LINE_BYTES.saturating_sub(buf.len()).min(take)]);
+        reader.consume(take);
+        if nl.is_some() {
+            if let Ok(mut g) = ring.lock() {
+                g.push(&String::from_utf8_lossy(&buf));
+            }
+            buf.clear();
+        }
+    }
+}
+
+fn open_pidfd(pid: u32) -> io::Result<AsyncFd<OwnedFd>> {
+    // SAFETY: `SYS_pidfd_open` takes `(pid_t, unsigned int)` and returns an owned non-blocking fd.
     #[allow(unsafe_code)]
-    let fd = unsafe {
+    let raw = unsafe {
         libc::syscall(
             libc::SYS_pidfd_open,
-            pid_arg,
+            libc::c_long::from(pid),
             libc::c_long::from(libc::O_NONBLOCK),
         )
     };
-    if fd < 0 {
+    if raw < 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(fd as RawFd)
+    #[allow(unsafe_code)]
+    unsafe {
+        Ok(AsyncFd::register(OwnedFd::from_raw_fd(raw as RawFd))?)
+    }
 }
 
 #[derive(Debug)]
 pub struct ManagedMihomo {
     pid: u32,
+    stderr_ring: Arc<StdMutex<StderrRing>>,
     stop_tx: Option<oneshot::Sender<()>>,
     done_rx: Option<oneshot::Receiver<()>>,
 }
@@ -66,11 +116,8 @@ impl ManagedMihomo {
         on_unexpected_exit: Box<dyn FnOnce(String) + Send + 'static>,
     ) -> io::Result<Self> {
         let mut cmd = Command::new(mihomo_bin);
-        cmd.arg("-d")
-            .arg(work_dir)
-            .arg("-f")
-            .arg(config_path)
-            .stdin(Stdio::null())
+        cmd.args(["-d"]).arg(work_dir).args(["-f"]).arg(config_path);
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
 
@@ -87,27 +134,47 @@ impl ManagedMihomo {
         let pid = child
             .id()
             .ok_or_else(|| io::Error::other("mihomo exited immediately"))?;
-        let pidfd = PidFd::open(pid).ok();
-
+        let stderr_ring = Arc::new(StdMutex::new(StderrRing::default()));
+        let stderr_handle = child
+            .stderr
+            .take()
+            .map(|s| tokio::spawn(drain_stderr(s, Arc::clone(&stderr_ring))));
+        let pidfd = open_pidfd(pid).ok();
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
         let (done_tx, done_rx) = oneshot::channel::<()>();
+        let ring_for_exit = Arc::clone(&stderr_ring);
 
         tokio::spawn(async move {
-            tokio::select! {
-                () = wait_pid_or_child(pidfd.as_ref(), &mut child) => {
-                    let status = child.wait().await.ok();
-                    let reason = format!("mihomo (pid={pid}) exited unexpectedly: {status:?}");
-                    on_unexpected_exit(reason);
-                }
+            let unexpected = tokio::select! {
+                () = wait_pid_or_child(pidfd.as_ref(), &mut child) => Some(child.wait().await.ok()),
                 _ = &mut stop_rx => {
                     terminate_child(pid, &mut child).await;
+                    None
                 }
+            };
+            if let Some(h) = stderr_handle {
+                let _ = tokio::time::timeout(Duration::from_millis(150), h).await;
+            }
+            if let Some(status) = unexpected {
+                let tail = ring_for_exit
+                    .lock()
+                    .map(|g| g.snapshot())
+                    .unwrap_or_default();
+                let suffix = if tail.is_empty() {
+                    String::new()
+                } else {
+                    format!("; stderr: {tail}")
+                };
+                on_unexpected_exit(format!(
+                    "mihomo (pid={pid}) exited unexpectedly: {status:?}{suffix}"
+                ));
             }
             let _ = done_tx.send(());
         });
 
         Ok(Self {
             pid,
+            stderr_ring,
             stop_tx: Some(stop_tx),
             done_rx: Some(done_rx),
         })
@@ -115,6 +182,13 @@ impl ManagedMihomo {
 
     pub const fn pid(&self) -> u32 {
         self.pid
+    }
+
+    pub fn recent_stderr(&self) -> String {
+        self.stderr_ring
+            .lock()
+            .map(|g| g.snapshot())
+            .unwrap_or_default()
     }
 
     pub async fn stop(mut self) {
@@ -127,10 +201,9 @@ impl ManagedMihomo {
     }
 }
 
-async fn wait_pid_or_child(pidfd: Option<&PidFd>, child: &mut Child) {
+async fn wait_pid_or_child(pidfd: Option<&AsyncFd<OwnedFd>>, child: &mut Child) {
     if let Some(fd) = pidfd {
-        let _ = fd.inner.as_raw_fd();
-        fd.wait_exit().await;
+        let _ = fd.readable().await;
     } else {
         let _ = child.wait().await;
     }
@@ -148,5 +221,27 @@ async fn terminate_child(pid: u32, child: &mut Child) {
     {
         let _ = child.kill().await;
         let _ = child.wait().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stderr_ring_enforces_line_and_byte_bounds() {
+        let mut ring = StderrRing::default();
+        for idx in 0..100 {
+            ring.push(&format!("line-{idx:03}\n"));
+        }
+        assert_eq!(ring.lines.len(), MAX_STDERR_LINES);
+        assert!(ring.total_bytes <= MAX_STDERR_BYTES);
+        assert_eq!(ring.lines.front().map(String::as_str), Some("line-036"));
+        let big = "x".repeat(MAX_LINE_BYTES * 2);
+        for _ in 0..20 {
+            ring.push(&big);
+        }
+        assert!(ring.total_bytes <= MAX_STDERR_BYTES);
+        assert!(ring.lines.iter().all(|l| l.len() <= MAX_LINE_BYTES));
     }
 }
