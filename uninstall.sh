@@ -6,26 +6,105 @@
 
 MODDIR="${0%/*}"
 DAEMON_BIN="${MODDIR}/bin/sideveil-proxy-daemon"
+MIHOMO_BIN="${MODDIR}/bin/mihomo"
 PLUGIN_DIR="/data/system/sideveil/plugins/sideveil.proxy"
+DATA_DIR="/data/system/sideveil/data/sideveil.proxy"
+SUPERVISOR_PID_FILE="/data/adb/sideveil/run/sideveil-proxy-supervisor.pid"
+
+terminate_pid() {
+    target_pid="$1"
+    case "$target_pid" in
+        ''|*[!0-9]*) return 0 ;;
+    esac
+    if [ "$target_pid" = "$$" ]; then
+        return 0
+    fi
+    if kill -0 "$target_pid" 2>/dev/null; then
+        kill -TERM "$target_pid" 2>/dev/null || true
+        step=0
+        while [ "$step" -lt 10 ] && kill -0 "$target_pid" 2>/dev/null; do
+            sleep 0.1
+            step=$((step + 1))
+        done
+        kill -KILL "$target_pid" 2>/dev/null || true
+    fi
+}
+
+terminate_matching() {
+    pattern="$1"
+    if command -v pgrep >/dev/null 2>&1; then
+        for pid in $(pgrep -f "$pattern" 2>/dev/null || true); do
+            terminate_pid "$pid"
+        done
+    fi
+}
 
 terminate_processes() {
-    pkill -TERM -x "sideveil-proxy-daemon" 2>/dev/null || true
-    pkill -TERM -x "mihomo" 2>/dev/null || true
-    sleep 0.4
-    pkill -KILL -x "sideveil-proxy-daemon" 2>/dev/null || true
-    pkill -KILL -x "mihomo" 2>/dev/null || true
+    if [ -f "$SUPERVISOR_PID_FILE" ]; then
+        sup_pid="$(cat "$SUPERVISOR_PID_FILE" 2>/dev/null || true)"
+        terminate_pid "$sup_pid"
+        rm -f "$SUPERVISOR_PID_FILE" 2>/dev/null || true
+    fi
+
+    terminate_matching "${MODDIR}/service.sh"
+    terminate_matching "sideveil-proxy-daemon"
+    terminate_matching "$MIHOMO_BIN"
+    terminate_matching "$DATA_DIR"
+
+    # Fallback for 15-char Linux task comm truncation ("sideveil-proxy-daemon" -> "sideveil-proxy-")
+    pkill -TERM -x "sideveil-proxy-" 2>/dev/null || true
+    sleep 0.3
+    pkill -KILL -x "sideveil-proxy-" 2>/dev/null || true
+}
+
+resolve_ipt() {
+    if [ -x /system/bin/iptables-legacy ]; then
+        printf '%s' "/system/bin/iptables-legacy"
+    elif [ -x /system/bin/iptables ]; then
+        printf '%s' "/system/bin/iptables"
+    else
+        printf '%s' "iptables"
+    fi
+}
+
+resolve_ip6t() {
+    if [ -x /system/bin/ip6tables-legacy ]; then
+        printf '%s' "/system/bin/ip6tables-legacy"
+    elif [ -x /system/bin/ip6tables ]; then
+        printf '%s' "/system/bin/ip6tables"
+    else
+        printf '%s' "ip6tables"
+    fi
 }
 
 cleanup_chain() {
-    local table="$1"
-    local chain="$2"
-    local parent="$3"
-    iptables -t "$table" -D "$parent" -j "$chain" 2>/dev/null || true
-    iptables -t "$table" -F "$chain" 2>/dev/null || true
-    iptables -t "$table" -X "$chain" 2>/dev/null || true
-    ip6tables -t "$table" -D "$parent" -j "$chain" 2>/dev/null || true
-    ip6tables -t "$table" -F "$chain" 2>/dev/null || true
-    ip6tables -t "$table" -X "$chain" 2>/dev/null || true
+    bin="$1"
+    table="$2"
+    chain="$3"
+    parent="$4"
+    count=0
+    while [ "$count" -lt 4 ] && "$bin" -t "$table" -D "$parent" -j "$chain" 2>/dev/null; do
+        count=$((count + 1))
+    done
+    "$bin" -t "$table" -F "$chain" 2>/dev/null || true
+    "$bin" -t "$table" -X "$chain" 2>/dev/null || true
+}
+
+cleanup_ip_rules() {
+    family="$1"
+    for spec in \
+        "fwmark 0x00400000/0xfff00000 lookup 2024 pref 15000" \
+        "fwmark 0x00400000/0xfff00000 lookup 2024" \
+        "fwmark 0x2024/0x2024 lookup 2024" \
+        "lookup 2024"; do
+        count=0
+        # shellcheck disable=SC2086
+        while [ "$count" -lt 4 ] && ip $family rule del $spec 2>/dev/null; do
+            count=$((count + 1))
+        done
+    done
+    # shellcheck disable=SC2086
+    ip $family route flush table 2024 2>/dev/null || true
 }
 
 terminate_processes
@@ -35,19 +114,19 @@ if [ -x "$DAEMON_BIN" ]; then
     "$DAEMON_BIN" --rollback-only 2>/dev/null || true
 fi
 
-# Fallback direct teardown of iptables chains and ip rule entries
-cleanup_chain nat SIDEVEIL_PROXY_PRE PREROUTING
-cleanup_chain nat SIDEVEIL_PROXY_OUT OUTPUT
-cleanup_chain mangle SIDEVEIL_PROXY_PRE PREROUTING
-cleanup_chain mangle SIDEVEIL_PROXY_OUT OUTPUT
+# Fallback direct teardown of iptables-legacy / ip6tables-legacy chains and policy rules
+IPT_BIN="$(resolve_ipt)"
+IP6T_BIN="$(resolve_ip6t)"
 
-while ip rule del lookup 2024 2>/dev/null; do :; done
-while ip -6 rule del lookup 2024 2>/dev/null; do :; done
-while ip rule del fwmark 0x2024/0x2024 lookup 2024 2>/dev/null; do :; done
-while ip -6 rule del fwmark 0x2024/0x2024 lookup 2024 2>/dev/null; do :; done
+for bin in "$IPT_BIN" "$IP6T_BIN"; do
+    cleanup_chain "$bin" mangle SIDEVEIL_PROXY_PRE PREROUTING
+    cleanup_chain "$bin" mangle SIDEVEIL_PROXY_OUT OUTPUT
+    cleanup_chain "$bin" nat SIDEVEIL_PROXY_PRE PREROUTING
+    cleanup_chain "$bin" nat SIDEVEIL_PROXY_OUT OUTPUT
+done
 
-ip route flush table 2024 2>/dev/null || true
-ip -6 route flush table 2024 2>/dev/null || true
+cleanup_ip_rules ""
+cleanup_ip_rules "-6"
 
 # Remove plugin frontend and manifest (preserve user configs in data/sideveil.proxy)
 rm -rf "$PLUGIN_DIR"

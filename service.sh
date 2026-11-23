@@ -3,10 +3,12 @@
 # Late-start service for SideVeil Proxy.
 # Executed by KernelSU / Magisk after Android boot completion,
 # or invoked with --now for immediate hot-reload supervision.
-# Supervises sideveil-proxy-daemon with automatic restart and cleanup.
+# Supervises sideveil-proxy-daemon with automatic restart, log rotation, and rollback.
 #
 
-[ -w /sys/fs/cgroup/cgroup.procs ] && printf '%s\n' "$$" > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
+for cg in /sys/fs/cgroup/cgroup.procs /dev/cpuctl/cgroup.procs /dev/cpuset/cgroup.procs; do
+    [ -w "$cg" ] && printf '%s\n' "$$" > "$cg" 2>/dev/null || true
+done
 
 MODDIR="${0%/*}"
 LOG_TAG="SideVeilProxySvc"
@@ -16,6 +18,8 @@ DATA_DIR="/data/system/sideveil/data/sideveil.proxy"
 RUN_DIR="/data/system/sideveil/run"
 ROOT_RUN_DIR="/data/adb/sideveil/run"
 SUPERVISOR_PID_FILE="${ROOT_RUN_DIR}/sideveil-proxy-supervisor.pid"
+DAEMON_LOG_FILE="${ROOT_RUN_DIR}/sideveil-proxy-daemon.log"
+MAX_LOG_BYTES=524288
 HUB_SOCKET="${RUN_DIR}/hub.sock"
 DAEMON_BIN="${MODDIR}/bin/sideveil-proxy-daemon"
 MIHOMO_BIN="${MODDIR}/bin/mihomo"
@@ -36,11 +40,28 @@ log_warn() {
     log -t "$LOG_TAG" -p w "$1"
 }
 
+rotate_log_if_needed() {
+    if [ -f "$DAEMON_LOG_FILE" ]; then
+        size="$(wc -c < "$DAEMON_LOG_FILE" 2>/dev/null | tr -d ' ' || printf '0')"
+        case "$size" in
+            ''|*[!0-9]*) size=0 ;;
+        esac
+        if [ "$size" -ge "$MAX_LOG_BYTES" ]; then
+            mv -f "$DAEMON_LOG_FILE" "${DAEMON_LOG_FILE}.prev" 2>/dev/null || : > "$DAEMON_LOG_FILE"
+        fi
+    fi
+    touch "$DAEMON_LOG_FILE" 2>/dev/null || true
+    chmod 0600 "$DAEMON_LOG_FILE" 2>/dev/null || true
+}
+
 terminate_pid_gracefully() {
     target_pid="$1"
     case "$target_pid" in
         ''|*[!0-9]*) return 0 ;;
     esac
+    if [ "$target_pid" = "$$" ]; then
+        return 0
+    fi
     if kill -0 "$target_pid" 2>/dev/null; then
         kill -TERM "$target_pid" 2>/dev/null || true
         step=0
@@ -49,6 +70,15 @@ terminate_pid_gracefully() {
             step=$((step + 1))
         done
         kill -9 "$target_pid" 2>/dev/null || true
+    fi
+}
+
+terminate_matching_processes() {
+    pattern="$1"
+    if command -v pgrep >/dev/null 2>&1; then
+        for pid in $(pgrep -f "$pattern" 2>/dev/null || true); do
+            terminate_pid_gracefully "$pid"
+        done
     fi
 }
 
@@ -66,21 +96,26 @@ stop_existing_processes() {
         terminate_pid_gracefully "$DAEMON_PID"
         DAEMON_PID=""
     fi
-    pkill -TERM -x "sideveil-proxy-daemon" 2>/dev/null || true
+    terminate_matching_processes "sideveil-proxy-daemon"
+    # Only stop Mihomo processes launched from this module or its data directory
+    terminate_matching_processes "$MIHOMO_BIN"
+    terminate_matching_processes "$DATA_DIR"
+
     pkill -TERM -x "sideveil-proxy-" 2>/dev/null || true
-    pkill -TERM -x "mihomo" 2>/dev/null || true
     sleep 0.4
-    pkill -KILL -x "sideveil-proxy-daemon" 2>/dev/null || true
     pkill -KILL -x "sideveil-proxy-" 2>/dev/null || true
-    pkill -KILL -x "mihomo" 2>/dev/null || true
+}
+
+run_rollback() {
+    if [ -x "$DAEMON_BIN" ]; then
+        "$DAEMON_BIN" --rollback-only >>"$DAEMON_LOG_FILE" 2>&1 || true
+    fi
 }
 
 cleanup_and_exit() {
     log_info "Signal received. Cleaning up processes..."
     stop_existing_processes
-    if [ -x "$DAEMON_BIN" ]; then
-        "$DAEMON_BIN" --rollback-only 2>/dev/null || true
-    fi
+    run_rollback
     remove_supervisor_pid_file
     exit 0
 }
@@ -124,36 +159,53 @@ printf '%s\n' "$$" > "$SUPERVISOR_PID_FILE"
 
 stop_existing_processes
 
+BACKOFF_SEC=2
 while true; do
     if [ -f "${MODDIR}/remove" ]; then
         log_info "Module marked for removal. Stopping supervisor."
         stop_existing_processes
-        if [ -x "$DAEMON_BIN" ]; then
-            "$DAEMON_BIN" --rollback-only 2>/dev/null || true
-        fi
+        run_rollback
         break
     fi
 
     if [ -f "${MODDIR}/disable" ]; then
         log_info "Module marked as disabled. Halting proxy daemon."
         stop_existing_processes
-        if [ -x "$DAEMON_BIN" ]; then
-            "$DAEMON_BIN" --rollback-only 2>/dev/null || true
-        fi
+        run_rollback
+        BACKOFF_SEC=2
         sleep 5
         continue
     fi
 
+    rotate_log_if_needed
+    start_ts="$(date +%s 2>/dev/null || printf '0')"
     log_info "Launching sideveil-proxy-daemon..."
     "$DAEMON_BIN" \
         --hub-socket "$HUB_SOCKET" \
         --data-dir "$DATA_DIR" \
-        --mihomo-bin "$MIHOMO_BIN" >/dev/null 2>&1 &
+        --mihomo-bin "$MIHOMO_BIN" >>"$DAEMON_LOG_FILE" 2>&1 &
     DAEMON_PID=$!
 
-    wait "$DAEMON_PID" || true
+    exit_code=0
+    wait "$DAEMON_PID" || exit_code=$?
     DAEMON_PID=""
-    sleep 2
+
+    end_ts="$(date +%s 2>/dev/null || printf '0')"
+    uptime=$((end_ts - start_ts))
+    if [ "$uptime" -ge 30 ]; then
+        BACKOFF_SEC=2
+    fi
+
+    log_warn "sideveil-proxy-daemon exited (code=${exit_code}, uptime=${uptime}s); rolling back routing before restart in ${BACKOFF_SEC}s."
+    run_rollback
+    sleep "$BACKOFF_SEC"
+
+    if [ "$BACKOFF_SEC" -lt 30 ]; then
+        BACKOFF_SEC=$((BACKOFF_SEC * 2))
+        if [ "$BACKOFF_SEC" -gt 30 ]; then
+            BACKOFF_SEC=30
+        fi
+    fi
 done
 
 remove_supervisor_pid_file
