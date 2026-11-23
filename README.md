@@ -12,9 +12,12 @@ SideVeil Proxy is an official proxy plugin and KernelSU module for [SideVeil](ht
 
 ## Directory Structure
 
+For detailed process topology, Android 16+ dual-stack TUN routing, IPC contracts, and WebUI architecture, see [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ```
 sideveil-proxy/
 ├── AGENTS.md                 # Agent guidelines and architectural invariants
+├── ARCHITECTURE.md           # System navigation map, routing matrix, and IPC contracts
 ├── build.sh                  # KernelSU module package builder
 ├── customize.sh              # KernelSU installer script
 ├── daemon/                   # Rust proxy supervisor workspace
