@@ -33,6 +33,8 @@ import { createMockProxyHandlers } from './mockProxyBridge.ts';
 import { useProxyController } from './useProxyController.ts';
 import { useSyncedTheme } from './useSyncedTheme.ts';
 
+const PROXY_TAB_ORDER = ['nodes', 'subscriptions', 'settings'] as const;
+
 function ProxyWorkbench() {
   const { isNativeHost } = useSyncedTheme();
   const { dismiss } = useContainerAction();
@@ -86,7 +88,11 @@ function ProxyWorkbench() {
             onChangeProxyMode={ctrl.handleChangeProxyMode}
           />
 
-          <Tabs value={ctrl.activeTab} onValueChange={ctrl.handleChangeTab}>
+          <Tabs
+            value={ctrl.activeTab}
+            onValueChange={ctrl.handleChangeTab}
+            tabOrder={PROXY_TAB_ORDER}
+          >
             <TabsList aria-label="代理控制功能页签">
               <TabsTrigger value="nodes">
                 <Network className="size-3.5" />
