@@ -3,7 +3,8 @@
 Applies to `daemon/`.
 
 - **Module Layout & Size**: Never use `mod.rs` (prefer `foo.rs` + sibling `foo/bar.rs`). Keep source files `<= 300` lines (hard limit `400`).
-- **Safety & Reliability**: Document every `unsafe` block with `// SAFETY:`. Never use `.unwrap()` or `.expect()` in runtime code paths after startup (tests excluded).
+- **Native Plugin SDK**: Run the `hub.sock` lifecycle over `sideveil-plugin-sdk` (`PluginBackendConfig`, `PluginBackendRunner`, `PluginRpcHandler`, `CancellationToken`) instead of hand-rolling UDS framing or reconnect loops.
+- **Safety & Reliability**: Document every `unsafe` block with `// SAFETY:`. Enforce the workspace Clippy iron cage (`daemon/clippy.toml`, `unwrap_used`, `expect_used`, `await_holding_lock`, `redundant_clone`, `undocumented_unsafe_blocks`). Never hold `std::sync::Mutex` across `.await`; model multi-state lifecycles with `enum`; default new binary-crate internals to private or `pub(crate)`.
 - **IPC, Routing & Fail-Safe Rollback**:
   - Authenticate UDS peers via kernel `SO_PEERCRED` where applicable and respect SideVeil hub protocol contracts.
   - Ensure TUN setup and policy routing (table 2024 / fwmark) always implement automatic fail-safe rollback on startup failure, core crash, or shutdown so device networking is never stranded.

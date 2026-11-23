@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use proxy_core::PLUGIN_ID;
-use tokio::sync::watch;
+use sideveil_plugin_sdk::CancellationToken;
 
 use crate::controller::ProxyController;
 use crate::hub_client::run_hub_loop;
@@ -89,19 +89,19 @@ async fn main() {
     let controller = Arc::new(ProxyController::new(args.data_dir, args.mihomo_bin));
     controller.startup_restore().await;
 
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let cancel = CancellationToken::new();
     let refresh_handle =
-        tokio::spawn(Arc::clone(&controller).run_auto_refresh_loop(shutdown_rx.clone()));
+        tokio::spawn(Arc::clone(&controller).run_auto_refresh_loop(cancel.clone()));
     let hub_ctrl = Arc::clone(&controller);
     let hub_socket = args.hub_socket;
-    let hub_shutdown = shutdown_rx.clone();
+    let hub_cancel = cancel.clone();
     let hub_handle = tokio::spawn(async move {
-        run_hub_loop(&hub_socket, hub_ctrl, hub_shutdown).await;
+        run_hub_loop(&hub_socket, hub_ctrl, hub_cancel).await;
     });
 
     wait_for_shutdown_signal().await;
     eprintln!("[{PLUGIN_ID}] shutdown signal received, rolling back network and stopping mihomo");
-    let _ = shutdown_tx.send(true);
+    cancel.cancel();
     controller.shutdown().await;
     let _ = hub_handle.await;
     let _ = refresh_handle.await;
