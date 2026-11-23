@@ -104,7 +104,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -582,7 +582,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -808,7 +808,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "sideveil-plugin-sdk"
 version = "0.1.0"
-source = "git+https://github.com/5jona/sideveil.git?tag=v0.1.0#87c156a499c62413e59bdd3eabad12ce9d1ad6c7"
+source = "git+https://github.com/5jona/sideveil.git?tag=v0.1.0#f12fc118b218ae09933d7f3cfd47828c85151b69"
 dependencies = [
  "futures-util",
  "serde",
@@ -822,7 +822,7 @@ dependencies = [
 [[package]]
 name = "sideveil-protocol"
 version = "0.1.0"
-source = "git+https://github.com/5jona/sideveil.git?tag=v0.1.0#87c156a499c62413e59bdd3eabad12ce9d1ad6c7"
+source = "git+https://github.com/5jona/sideveil.git?tag=v0.1.0#f12fc118b218ae09933d7f3cfd47828c85151b69"
 dependencies = [
  "serde",
  "serde_json",
