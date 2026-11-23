@@ -22,10 +22,11 @@ use proxy_core::state::{
 };
 use proxy_core::types::{ProxyGroupView, ProxyStatusResponse};
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, broadcast, watch};
+use sideveil_plugin_sdk::{CancellationToken, PluginRpcError};
+use sideveil_protocol::rpc::HostEventEnvelope;
+use tokio::sync::{Mutex, broadcast};
 
 use self::error::{ControllerError, ControllerResult};
-use crate::hub_client::{HostEventEnvelope, RpcRequest, RpcResponse};
 use crate::mihomo_api::MihomoApiClient;
 use crate::mihomo_proc::ManagedMihomo;
 
@@ -151,22 +152,26 @@ impl ProxyController {
     }
 
     /// Periodically checks and refreshes remote subscriptions whose `auto_update_hours` deadline elapsed.
-    pub async fn run_auto_refresh_loop(self: Arc<Self>, mut shutdown_rx: watch::Receiver<bool>) {
+    pub(crate) async fn run_auto_refresh_loop(self: Arc<Self>, cancel: CancellationToken) {
         let mut interval = tokio::time::interval(Duration::from_secs(1800));
         interval.tick().await;
         loop {
             tokio::select! {
+                biased;
+                () = cancel.cancelled() => break,
                 _ = interval.tick() => self.refresh_due_subscriptions().await,
-                _ = shutdown_rx.changed() => if *shutdown_rx.borrow() { break; },
             }
         }
     }
 
     /// Dispatches a single inbound JSON-RPC 2.0 request to its typed controller handler.
-    pub async fn handle_rpc(self: &Arc<Self>, req: RpcRequest) -> RpcResponse {
-        let id = req.id;
-        let p = req.params.unwrap_or(Value::Null);
-        let outcome: ControllerResult<Value> = match req.method.as_str() {
+    pub(crate) async fn dispatch_rpc(
+        self: &Arc<Self>,
+        method: &str,
+        params: Option<Value>,
+    ) -> Result<Value, PluginRpcError> {
+        let p = params.unwrap_or(Value::Null);
+        let outcome: ControllerResult<Value> = match method {
             methods::PROXY_GET_STATUS => Ok(to_value(&self.get_status().await)),
             methods::PROXY_SET_ENABLED => self.rpc_set_enabled(p).await,
             methods::PROXY_SET_MODE => self.rpc_set_mode(p).await,
@@ -184,9 +189,17 @@ impl ProxyController {
             methods::NODES_TEST_GROUP_DELAY => self.rpc_test_group_delay(p).await,
             other => Err(ControllerError::MethodNotFound(other.to_owned())),
         };
-        match outcome {
-            Ok(val) => RpcResponse::ok(id, val),
-            Err(err) => RpcResponse::err(id, err.rpc_code(), err.to_string()),
+        outcome.map_err(|err| PluginRpcError::new(err.rpc_code(), err.to_string()))
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn handle_rpc(
+        self: &Arc<Self>,
+        req: sideveil_protocol::rpc::RpcRequest,
+    ) -> sideveil_protocol::rpc::RpcResponse {
+        match self.dispatch_rpc(&req.method, req.params).await {
+            Ok(val) => sideveil_protocol::rpc::RpcResponse::ok(req.id, val),
+            Err(err) => err.into_rpc_response(req.id),
         }
     }
 

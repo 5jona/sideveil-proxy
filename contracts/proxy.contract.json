@@ -1,4 +1,5 @@
 {
+  "$schema": "../../../pochita-webui-kit/packages/contracts-gen/contract.schema.json",
   "schemaVersion": 1,
   "name": "sideveil-proxy",
   "description": "Single source of truth for SideVeil Proxy JSON-RPC 2.0 contracts, events, and wire DTOs.",

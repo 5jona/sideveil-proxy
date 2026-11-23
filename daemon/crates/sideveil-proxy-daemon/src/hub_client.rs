@@ -1,201 +1,251 @@
-//! Async Unix Domain Socket client for SideVeil Hub (`hub.sock`).
-//! Handles `UdsClientHello` handshake with timeout, cancellation-safe bounded NDJSON
-//! framing, JSON-RPC 2.0 dispatch, and outbound event push with backoff reset.
+//! Async Unix Domain Socket client for SideVeil Hub (`hub.sock`) powered by `sideveil-plugin-sdk`.
+//!
+//! Bridges inbound JSON-RPC 2.0 calls into [`ProxyController`] and forwards controller broadcast
+//! events (`proxy.statusChanged`, `proxy.groupsUpdated`) over the SDK's reliable outbound queue.
 
-mod framing;
-
-use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use proxy_core::PLUGIN_ID;
-use tokio::io::BufReader;
-use tokio::net::UnixStream;
-use tokio::sync::{broadcast, mpsc, watch};
-
-pub use self::framing::{HostEventEnvelope, RpcRequest, RpcResponse};
-use self::framing::{
-    InboundFrame, MAX_HANDSHAKE_BYTES, UdsClientHello, UdsHandshakeAck, read_bounded_line,
-    spawn_frame_reader, write_all_and_flush, write_json_line,
+use serde_json::Value;
+use sideveil_plugin_sdk::{
+    CancellationToken, PluginBackendConfig, PluginBackendHandle, PluginBackendRunner,
+    PluginRpcContext, PluginRpcError, PluginRpcHandler, SdkError,
 };
+use sideveil_protocol::rpc::{HostEventEnvelope, RpcRequest};
+use tokio::sync::broadcast;
+
 use crate::controller::ProxyController;
 
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-const HEALTHY_SESSION_DURATION: Duration = Duration::from_secs(5);
+const MAX_FRAME_BYTES: usize = 10 * 1024 * 1024;
+const MIN_RECONNECT_BACKOFF: Duration = Duration::from_secs(1);
+const MAX_RECONNECT_BACKOFF: Duration = Duration::from_secs(8);
 
-enum SessionOutcome {
-    Shutdown,
-    Disconnected { healthy: bool, err: io::Error },
+#[derive(Debug, Clone)]
+struct ProxyHubHandler {
+    controller: Arc<ProxyController>,
 }
 
-/// Supervises the persistent `hub.sock` UDS connection with exponential reconnect backoff
-/// (`1s -> 2s -> 4s -> 8s`, resetting to `1s` after any healthy session).
-pub async fn run_hub_loop(
+impl PluginRpcHandler for ProxyHubHandler {
+    async fn handle_rpc(
+        &self,
+        req: RpcRequest,
+        _ctx: PluginRpcContext,
+    ) -> Result<Value, PluginRpcError> {
+        self.controller.dispatch_rpc(&req.method, req.params).await
+    }
+
+    async fn on_connected(&self, _ctx: PluginRpcContext) {
+        eprintln!("[{PLUGIN_ID}] connected to SideVeil Hub");
+    }
+
+    async fn on_disconnected(&self, _plugin_id: String) {
+        eprintln!("[{PLUGIN_ID}] hub session disconnected");
+    }
+}
+
+/// Supervises the persistent `hub.sock` UDS session until `cancel` is triggered.
+pub(crate) async fn run_hub_loop(
     socket_path: &Path,
     controller: Arc<ProxyController>,
-    mut shutdown_rx: watch::Receiver<bool>,
+    cancel: CancellationToken,
 ) {
-    let mut backoff_secs = 1u64;
+    let config = PluginBackendConfig::new(PLUGIN_ID)
+        .with_socket_path(socket_path)
+        .with_backoff(MIN_RECONNECT_BACKOFF, MAX_RECONNECT_BACKOFF)
+        .with_max_frame_bytes(MAX_FRAME_BYTES);
+
+    let (handle, runner) = match PluginBackendRunner::new(config, cancel.clone()) {
+        Ok(pair) => pair,
+        Err(err) => {
+            eprintln!("[{PLUGIN_ID}] invalid hub backend config: {err}");
+            return;
+        }
+    };
+
+    let events_rx = controller.subscribe_events();
+    let forward_cancel = cancel.child_token();
+    let forward_task = tokio::spawn(forward_controller_events(
+        events_rx,
+        handle,
+        forward_cancel.clone(),
+    ));
+
+    let handler = ProxyHubHandler { controller };
+    if let Err(err) = runner.run(handler).await {
+        eprintln!("[{PLUGIN_ID}] hub session loop exited with error: {err}");
+    }
+
+    forward_cancel.cancel();
+    let _ = forward_task.await;
+}
+
+async fn forward_controller_events(
+    mut events_rx: broadcast::Receiver<HostEventEnvelope>,
+    handle: PluginBackendHandle,
+    cancel: CancellationToken,
+) {
     loop {
-        if *shutdown_rx.borrow() {
-            break;
-        }
-        match run_session(socket_path, Arc::clone(&controller), shutdown_rx.clone()).await {
-            SessionOutcome::Shutdown => break,
-            SessionOutcome::Disconnected { healthy, err } => {
-                eprintln!("[{PLUGIN_ID}] hub session ended: {err}");
-                if healthy {
-                    backoff_secs = 1;
-                }
-            }
-        }
         tokio::select! {
-            () = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {
-                backoff_secs = (backoff_secs * 2).min(8);
-            }
-            _ = shutdown_rx.changed() => {
-                if *shutdown_rx.borrow() {
-                    break;
-                }
-            }
-        }
-    }
-}
-
-async fn connect_and_handshake(
-    socket_path: &Path,
-) -> io::Result<(
-    BufReader<tokio::net::unix::OwnedReadHalf>,
-    tokio::net::unix::OwnedWriteHalf,
-)> {
-    let stream = UnixStream::connect(socket_path).await?;
-    let (read_half, mut write_half) = stream.into_split();
-
-    let hello = UdsClientHello::PluginBackend {
-        plugin_id: PLUGIN_ID.to_owned(),
-        package_name: None,
-    };
-    write_json_line(&mut write_half, &hello).await?;
-
-    let mut reader = BufReader::new(read_half);
-    let Some(ack_line) = read_bounded_line(&mut reader, MAX_HANDSHAKE_BYTES).await? else {
-        return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
-            "hub closed before handshake ack",
-        ));
-    };
-    let ack: UdsHandshakeAck = serde_json::from_str(ack_line.trim())
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    if !ack.ok {
-        return Err(io::Error::other(
-            ack.error.unwrap_or_else(|| "handshake rejected".to_owned()),
-        ));
-    }
-    Ok((reader, write_half))
-}
-
-async fn run_session(
-    socket_path: &Path,
-    controller: Arc<ProxyController>,
-    mut shutdown_rx: watch::Receiver<bool>,
-) -> SessionOutcome {
-    let (reader, mut write_half) =
-        match tokio::time::timeout(HANDSHAKE_TIMEOUT, connect_and_handshake(socket_path)).await {
-            Ok(Ok(pair)) => pair,
-            Ok(Err(err)) => {
-                return SessionOutcome::Disconnected {
-                    healthy: false,
-                    err,
-                };
-            }
-            Err(_) => {
-                return SessionOutcome::Disconnected {
-                    healthy: false,
-                    err: io::Error::new(io::ErrorKind::TimedOut, "hub connect/handshake timed out"),
-                };
-            }
-        };
-
-    let connected_at = Instant::now();
-    let mut handled_any_frame = false;
-    eprintln!("[{PLUGIN_ID}] connected to SideVeil Hub");
-
-    let mut events_rx = controller.subscribe_events();
-    let (reply_tx, mut reply_rx) = mpsc::channel::<String>(64);
-    let (mut inbound_rx, reader_task) = spawn_frame_reader(reader);
-
-    let exit_err: Option<io::Error> = loop {
-        tokio::select! {
-            _ = shutdown_rx.changed() => {
-                if *shutdown_rx.borrow() {
-                    break None;
-                }
-            }
-            Some(encoded) = reply_rx.recv() => {
-                if let Err(err) = write_all_and_flush(&mut write_half, encoded.as_bytes()).await {
-                    break Some(err);
-                }
-            }
+            biased;
+            () = cancel.cancelled() => break,
             evt = events_rx.recv() => match evt {
                 Ok(envelope) => {
-                    if let Err(err) = write_json_line(&mut write_half, &envelope).await {
-                        break Some(err);
+                    if !handle.is_connected() {
+                        continue;
+                    }
+                    if let Err(err) = handle
+                        .emit_event(envelope.event, envelope.payload, false)
+                        .await
+                    {
+                        if !cancel.is_cancelled() {
+                            eprintln!("[{PLUGIN_ID}] failed to emit hub event: {err}");
+                        }
+                        if matches!(err, SdkError::Cancelled | SdkError::ChannelClosed) {
+                            break;
+                        }
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {}
-                Err(broadcast::error::RecvError::Closed) => break None,
-            },
-            frame = inbound_rx.recv() => match frame {
-                Some(InboundFrame::Line(line)) => {
-                    handled_any_frame |= dispatch_hub_line(&line, &controller, &reply_tx);
-                }
-                Some(InboundFrame::Eof) | None => {
-                    break Some(io::Error::new(io::ErrorKind::UnexpectedEof, "hub disconnected"));
-                }
-                Some(InboundFrame::Err(err)) => break Some(err),
+                Err(broadcast::error::RecvError::Closed) => break,
             },
         }
-    };
-
-    reader_task.abort();
-    match exit_err {
-        None => SessionOutcome::Shutdown,
-        Some(err) => SessionOutcome::Disconnected {
-            healthy: handled_any_frame || connected_at.elapsed() >= HEALTHY_SESSION_DURATION,
-            err,
-        },
     }
 }
 
-fn dispatch_hub_line(
-    line: &str,
-    controller: &Arc<ProxyController>,
-    reply_tx: &mpsc::Sender<String>,
-) -> bool {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return false;
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use proxy_core::rpc::{error_codes, events, methods};
+    use serde_json::json;
+    use sideveil_protocol::rpc::RpcResponse;
+    use sideveil_protocol::uds::{BackendOutboundFrame, UdsClientHello, UdsHandshakeAck};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::UnixListener;
+    use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+
+    use super::*;
+
+    const SAMPLE_YAML: &str = r#"
+proxies:
+  - { name: "Node-1", type: vless, server: s1.example.invalid, port: 443 }
+proxy-groups:
+  - { name: "Main", type: select, proxies: ["Node-1", DIRECT] }
+"#;
+
+    fn temp_test_dir() -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "sideveil-proxy-hub-sdk-test-{}-{id}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+        dir
     }
-    match serde_json::from_str::<RpcRequest>(trimmed) {
-        Ok(req) => {
-            let ctrl = Arc::clone(controller);
-            let tx = reply_tx.clone();
-            tokio::spawn(async move {
-                let resp = ctrl.handle_rpc(req).await;
-                if let Ok(mut json) = serde_json::to_string(&resp) {
-                    json.push('\n');
-                    let _ = tx.send(json).await;
-                }
-            });
-            true
+
+    async fn read_wire_json<T: serde::de::DeserializeOwned>(
+        reader: &mut BufReader<OwnedReadHalf>,
+    ) -> T {
+        let mut line = String::new();
+        let n = tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
+            .await
+            .expect("read timeout")
+            .expect("read line");
+        assert!(n > 0, "unexpected EOF on mock hub socket");
+        serde_json::from_str(line.trim()).expect("decode wire JSON")
+    }
+
+    async fn write_wire_json<T: serde::Serialize>(writer: &mut OwnedWriteHalf, value: &T) {
+        let mut line = serde_json::to_string(value).expect("encode wire JSON");
+        line.push('\n');
+        writer.write_all(line.as_bytes()).await.expect("write line");
+        writer.flush().await.expect("flush line");
+    }
+
+    #[tokio::test]
+    async fn hub_loop_handshakes_dispatches_rpcs_pushes_events_and_cancels_cleanly() {
+        let dir = temp_test_dir();
+        let sock_path = dir.join("hub.sock");
+        let listener = UnixListener::bind(&sock_path).expect("bind mock hub socket");
+
+        let ctrl = Arc::new(ProxyController::new(dir.clone(), dir.join("no-mihomo")));
+        let cancel = CancellationToken::new();
+        let loop_task = tokio::spawn({
+            let sock = sock_path.clone();
+            let c = Arc::clone(&ctrl);
+            let tok = cancel.clone();
+            async move { run_hub_loop(&sock, c, tok).await }
+        });
+
+        let (stream, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+            .await
+            .expect("accept timeout")
+            .expect("accept stream");
+        let (read_half, mut writer) = stream.into_split();
+        let mut reader = BufReader::new(read_half);
+
+        let hello: UdsClientHello = read_wire_json(&mut reader).await;
+        assert_eq!(
+            hello,
+            UdsClientHello::PluginBackend {
+                plugin_id: PLUGIN_ID.to_owned(),
+                package_name: None,
+            }
+        );
+
+        let ack = UdsHandshakeAck {
+            ok: true,
+            error: None,
+        };
+        write_wire_json(&mut writer, &ack).await;
+
+        let import_rpc = BackendOutboundFrame::Rpc(RpcRequest::new(
+            "req-1",
+            methods::SUBSCRIPTION_IMPORT,
+            Some(json!({ "name": "Demo", "rawYaml": SAMPLE_YAML })),
+        ));
+        write_wire_json(&mut writer, &import_rpc).await;
+
+        let (mut saw_rpc_ok, mut saw_groups_event) = (false, false);
+        for _ in 0..2 {
+            let frame: Value = read_wire_json(&mut reader).await;
+            if frame.get("id").is_some() {
+                let resp: RpcResponse = serde_json::from_value(frame).expect("decode rpc resp");
+                assert_eq!(resp.id, "req-1");
+                assert!(resp.result.is_some() && resp.error.is_none());
+                saw_rpc_ok = true;
+            } else {
+                assert_eq!(
+                    frame.get("event").and_then(Value::as_str),
+                    Some(events::GROUPS_UPDATED)
+                );
+                assert_eq!(frame.get("ephemeral").and_then(Value::as_bool), Some(false));
+                saw_groups_event = true;
+            }
         }
-        Err(err) => {
-            eprintln!(
-                "[{PLUGIN_ID}] ignoring malformed hub frame ({} bytes): {err}",
-                trimmed.len()
-            );
-            false
-        }
+        assert!(saw_rpc_ok && saw_groups_event);
+
+        let unknown_rpc =
+            BackendOutboundFrame::Rpc(RpcRequest::new("req-2", "unknown.method", None));
+        write_wire_json(&mut writer, &unknown_rpc).await;
+
+        let err_resp: RpcResponse = read_wire_json(&mut reader).await;
+        assert_eq!(err_resp.id, "req-2");
+        assert_eq!(
+            err_resp.error.as_ref().map(|e| e.code),
+            Some(error_codes::METHOD_NOT_FOUND)
+        );
+
+        cancel.cancel();
+        tokio::time::timeout(Duration::from_secs(3), loop_task)
+            .await
+            .expect("shutdown timeout")
+            .expect("loop join");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

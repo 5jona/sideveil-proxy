@@ -32,7 +32,8 @@ where
         .unwrap_or_else(|e| panic!("fixture {name} failed to deserialize: {e}"));
     let reencoded = serde_json::to_value(&parsed)
         .unwrap_or_else(|e| panic!("fixture {name} failed to re-serialize: {e}"));
-    let expected: Value = serde_json::from_str(&raw).expect("valid fixture JSON");
+    let expected: Value =
+        serde_json::from_str(&raw).unwrap_or_else(|e| panic!("fixture {name} invalid JSON: {e}"));
     assert_eq!(
         reencoded, expected,
         "fixture {name} wire JSON drifted on round-trip"

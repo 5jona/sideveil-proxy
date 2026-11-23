@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::ProxyController;
 use super::lifecycle::generate_ephemeral_secret;
 use super::nodes::{MAX_DELAY_TIMEOUT_MS, MIN_DELAY_TIMEOUT_MS, resolve_delay_probe_args};
-use crate::hub_client::RpcRequest;
+use sideveil_protocol::rpc::RpcRequest;
 
 const SUB_A_YAML: &str = r#"
 proxies:
@@ -43,11 +43,7 @@ fn temp_data_dir() -> PathBuf {
 }
 
 fn rpc_req(id: u64, method: &str, params: Option<Value>) -> RpcRequest {
-    RpcRequest {
-        id: id.to_string(),
-        method: method.to_owned(),
-        params,
-    }
+    RpcRequest::new(id.to_string(), method, params)
 }
 
 async fn call_ok(ctrl: &Arc<ProxyController>, method: &str, params: Option<Value>) -> Value {

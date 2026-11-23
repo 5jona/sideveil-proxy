@@ -94,6 +94,7 @@ fn open_pidfd(pid: u32) -> io::Result<AsyncFd<OwnedFd>> {
     if raw < 0 {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: `raw` is a valid non-negative pidfd newly opened by `SYS_pidfd_open`.
     #[allow(unsafe_code)]
     unsafe {
         Ok(AsyncFd::register(OwnedFd::from_raw_fd(raw as RawFd))?)

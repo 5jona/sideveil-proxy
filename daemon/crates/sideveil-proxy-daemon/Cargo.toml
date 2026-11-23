@@ -11,6 +11,8 @@ proxy-core = { path = "../proxy-core" }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sideveil-plugin-sdk.workspace = true
+sideveil-protocol.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 
