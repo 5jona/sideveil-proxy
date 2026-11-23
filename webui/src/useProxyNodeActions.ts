@@ -46,17 +46,14 @@ export function useProxyNodeActions({
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
 
-  const applyNodesList = useCallback(
-    (res: NodesListResponse | null | undefined) => {
-      if (!res || !Array.isArray(res.groups)) return;
-      setGroups(res.groups);
-      setNodesLive(res.live ?? statusRef.current.running);
-      setSelectedGroupName((prev) =>
-        prev && res.groups.some((g) => g.name === prev) ? prev : (res.groups[0]?.name ?? null),
-      );
-    },
-    [statusRef],
-  );
+  const applyNodesList = useCallback((res: NodesListResponse | null | undefined) => {
+    if (!res || !Array.isArray(res.groups)) return;
+    setGroups(res.groups);
+    setNodesLive(res.live);
+    setSelectedGroupName((prev) =>
+      prev && res.groups.some((g) => g.name === prev) ? prev : (res.groups[0]?.name ?? null),
+    );
+  }, []);
 
   const handleSelectGroup = useCallback(
     (name: string) => {

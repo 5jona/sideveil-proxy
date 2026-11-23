@@ -12,9 +12,7 @@
   "entry": "web/index.html",
   "backend": "uds-native",
   "capabilities": [
-    "haptics",
-    "toast",
-    "clipboard"
+    "haptics"
   ],
   "surface": {
     "backdrop": "native-glass",

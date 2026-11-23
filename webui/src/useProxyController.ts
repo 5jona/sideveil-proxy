@@ -25,7 +25,7 @@ const INITIAL_STATUS: ProxyStatusResponse = {
   lastError: null,
   fallbackActive: false,
   mixedPort: 7890,
-  autoUpdateHours: 0,
+  autoUpdateHours: 24,
 };
 
 interface StatusMutationOptions {
@@ -227,7 +227,13 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
       void triggerHaptic('click');
       void rpc
         .selectSubscription({ id })
-        .then(() => refreshAll())
+        .then((res) => {
+          if (res) {
+            statusRef.current = res;
+            setStatus(res);
+          }
+          return refreshAll();
+        })
         .then(() => pushToast('已切换当前订阅', 'success'))
         .catch((err) => pushToast(formatProxyError(err), 'danger'));
     },

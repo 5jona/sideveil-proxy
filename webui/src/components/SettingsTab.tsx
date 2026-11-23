@@ -56,7 +56,10 @@ export function SettingsTab({
         <SettingRow
           variant="plain"
           title="Mihomo 内核状态"
-          description={status.coreVersion ?? '未检测到内核二进制文件'}
+          description={
+            status.coreVersion ??
+            (status.coreAvailable ? 'Mihomo 内核已就绪（未启动）' : '未检测到内核二进制文件')
+          }
           control={
             <Badge variant={status.coreAvailable ? 'success' : 'warning'} dot>
               {status.coreAvailable ? '已就绪' : '未就绪'}

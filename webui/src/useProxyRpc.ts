@@ -59,10 +59,10 @@ export function useProxyRpc() {
     SubscriptionIdParams,
     SubscriptionRefreshResponse
   >(RPC_METHODS.SUBSCRIPTION_REFRESH, LONG_RPC_OPTIONS);
-  const { invoke: selectSubscription } = usePluginRpc<
-    SubscriptionIdParams,
-    SubscriptionListResponse
-  >(RPC_METHODS.SUBSCRIPTION_SELECT);
+  const { invoke: selectSubscription } = usePluginRpc<SubscriptionIdParams, ProxyStatusResponse>(
+    RPC_METHODS.SUBSCRIPTION_SELECT,
+    LONG_RPC_OPTIONS,
+  );
   const { invoke: deleteSubscription } = usePluginRpc<
     SubscriptionIdParams,
     SubscriptionListResponse
