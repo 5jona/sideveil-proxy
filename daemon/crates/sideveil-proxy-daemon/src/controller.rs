@@ -4,6 +4,10 @@
 mod error;
 mod lifecycle;
 mod nodes;
+mod settings;
+#[cfg(test)]
+mod settings_tests;
+mod slot;
 mod subscriptions;
 #[cfg(test)]
 mod tests;
@@ -15,10 +19,9 @@ use std::sync::atomic::AtomicU32;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use proxy_core::PLUGIN_ID;
-use proxy_core::rpc::{NodesListResponse, SubscriptionListResponse, events, methods};
+use proxy_core::rpc::{NodesListResponse, events, methods};
 use proxy_core::state::{
-    PersistedState, StoredSubscription, load_state, remove_subscription_yaml, save_state,
-    save_subscription_yaml,
+    PersistedState, load_state, remove_subscription_yaml, save_state, save_subscription_yaml,
 };
 use proxy_core::types::{ProxyGroupView, ProxyStatusResponse};
 use serde_json::{Value, json};
@@ -27,77 +30,7 @@ use sideveil_protocol::rpc::HostEventEnvelope;
 use tokio::sync::{Mutex, broadcast};
 
 use self::error::{ControllerError, ControllerResult};
-use crate::mihomo_api::MihomoApiClient;
-use crate::mihomo_proc::ManagedMihomo;
-
-/// Mutable in-memory runtime slot guarded by [`ProxyController::inner`].
-#[derive(Debug)]
-struct RuntimeSlot {
-    state: PersistedState,
-    proc: Option<ManagedMihomo>,
-    proc_generation: Option<u64>,
-    next_generation: u64,
-    api: Option<MihomoApiClient>,
-    controller_secret: Option<String>,
-    core_version: Option<String>,
-    last_error: Option<String>,
-    fallback_active: bool,
-}
-
-impl RuntimeSlot {
-    const fn new(state: PersistedState) -> Self {
-        Self {
-            state,
-            proc: None,
-            proc_generation: None,
-            next_generation: 0,
-            api: None,
-            controller_secret: None,
-            core_version: None,
-            last_error: None,
-            fallback_active: false,
-        }
-    }
-
-    fn snapshot_status(&self, core_available: bool) -> ProxyStatusResponse {
-        ProxyStatusResponse {
-            running: self.proc.is_some(),
-            core_available,
-            core_version: self.core_version.clone(),
-            proxy_mode: self.state.proxy_mode,
-            routing_mode: self.state.routing_mode,
-            active_subscription_id: self.state.active_subscription_id.clone(),
-            last_error: self.last_error.clone(),
-            fallback_active: self.fallback_active,
-            mixed_port: self.state.mixed_port,
-            auto_update_hours: self.state.auto_update_hours,
-        }
-    }
-
-    fn subscription_list_response(&self) -> SubscriptionListResponse {
-        SubscriptionListResponse {
-            subscriptions: self
-                .state
-                .subscriptions
-                .iter()
-                .map(StoredSubscription::to_summary)
-                .collect(),
-            active_id: self.state.active_subscription_id.clone(),
-        }
-    }
-
-    fn remote_sub_url(&self, id: &str) -> ControllerResult<String> {
-        let sub = self
-            .state
-            .subscriptions
-            .iter()
-            .find(|s| s.id == id)
-            .ok_or(ControllerError::SubscriptionNotFound)?;
-        sub.url
-            .clone()
-            .ok_or(ControllerError::NoRemoteSubscriptionUrl)
-    }
-}
+use self::slot::RuntimeSlot;
 
 /// Primary SideVeil Proxy state machine and JSON-RPC 2.0 request handler.
 #[derive(Debug)]
@@ -178,6 +111,10 @@ impl ProxyController {
             methods::PROXY_SET_ROUTING_MODE => self.rpc_set_routing_mode(p).await,
             methods::PROXY_SET_AUTO_UPDATE => self.rpc_set_auto_update(p).await,
             methods::PROXY_ROLLBACK_NETWORK => Ok(self.rpc_rollback_network().await),
+            methods::PROXY_GET_SETTINGS => Ok(self.rpc_get_settings().await),
+            methods::PROXY_UPDATE_ADVANCED_CONFIG => self.rpc_update_advanced_config(p).await,
+            methods::PROXY_UPDATE_SMART_TOGGLE => self.rpc_update_smart_toggle(p).await,
+            methods::PROXY_EVALUATE_SMART_TOGGLE => Ok(self.rpc_evaluate_smart_toggle().await),
             methods::SUBSCRIPTION_LIST => Ok(self.rpc_list_subscriptions().await),
             methods::SUBSCRIPTION_IMPORT => self.rpc_import_subscription(p).await,
             methods::SUBSCRIPTION_REFRESH => self.rpc_refresh_subscription(p).await,

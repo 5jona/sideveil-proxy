@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use proxy_core::DEFAULT_CONTROLLER_PORT;
-use proxy_core::config_gen::{RuntimeConfigOptions, synthesize_mihomo_config};
+use proxy_core::config_gen::{
+    ProxySynthesisOptions, RuntimeConfigOptions, synthesize_mihomo_config_with_options,
+};
 use proxy_core::state::{load_subscription_yaml, write_atomic};
 use proxy_core::types::RoutingMode;
 use tokio::sync::MutexGuard;
@@ -35,7 +37,7 @@ impl ProxyController {
         }
         self.stop_core_locked(life).await;
 
-        let (sub_id, proxy_mode, routing_mode, mixed_port, proc_gen) = {
+        let (sub_id, proxy_mode, routing_mode, mixed_port, synthesis, proc_gen) = {
             let mut g = self.inner.lock().await;
             let id = g
                 .state
@@ -48,6 +50,7 @@ impl ProxyController {
                 g.state.proxy_mode,
                 g.state.routing_mode,
                 g.state.mixed_port,
+                ProxySynthesisOptions::from_advanced(&g.state.advanced),
                 g.next_generation,
             )
         };
@@ -63,7 +66,9 @@ impl ProxyController {
             tun_device: TUN_DEVICE.to_owned(),
             routing_mark: MIHOMO_BYPASS_MARK,
         };
-        let runtime_cfg_path = self.write_runtime_config(sub_id, cfg_opts).await?;
+        let runtime_cfg_path = self
+            .write_runtime_config(sub_id, cfg_opts, synthesis)
+            .await?;
 
         let work_dir = self.data_dir.join("runtime");
         let ctrl_weak = Arc::downgrade(self);
@@ -152,7 +157,7 @@ impl ProxyController {
         &self,
         _life: &MutexGuard<'_, ()>,
     ) -> ControllerResult<()> {
-        let (sub_id, proxy_mode, routing_mode, mixed_port, api, secret) = {
+        let (sub_id, proxy_mode, routing_mode, mixed_port, synthesis, api, secret) = {
             let g = self.inner.lock().await;
             let id = g
                 .state
@@ -164,6 +169,7 @@ impl ProxyController {
                 g.state.proxy_mode,
                 g.state.routing_mode,
                 g.state.mixed_port,
+                ProxySynthesisOptions::from_advanced(&g.state.advanced),
                 g.api.clone(),
                 g.controller_secret.clone(),
             )
@@ -180,7 +186,9 @@ impl ProxyController {
             tun_device: TUN_DEVICE.to_owned(),
             routing_mark: MIHOMO_BYPASS_MARK,
         };
-        let path = self.write_runtime_config(sub_id, cfg_opts).await?;
+        let path = self
+            .write_runtime_config(sub_id, cfg_opts, synthesis)
+            .await?;
         client.reload_config(&path.to_string_lossy()).await?;
         let saved_selections = self.inner.lock().await.state.selected_nodes.clone();
         replay_selected_nodes(&client, &saved_selections).await;
@@ -192,11 +200,12 @@ impl ProxyController {
         &self,
         sub_id: String,
         opts: RuntimeConfigOptions,
+        synthesis: ProxySynthesisOptions,
     ) -> ControllerResult<PathBuf> {
         let data_dir = self.data_dir.clone();
         tokio::task::spawn_blocking(move || {
             let raw_yaml = load_subscription_yaml(&data_dir, &sub_id)?;
-            let rendered = synthesize_mihomo_config(&raw_yaml, &opts)?;
+            let rendered = synthesize_mihomo_config_with_options(&raw_yaml, &opts, &synthesis)?;
             let work_dir = data_dir.join("runtime");
             std::fs::create_dir_all(&work_dir)?;
             let cfg_path = work_dir.join("config.yaml");
