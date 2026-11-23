@@ -1,23 +1,23 @@
 /**
- * Browser preview mock JSON-RPC 2.0 handler implementing all 15 SideVeil Proxy methods.
+ * Browser preview mock JSON-RPC 2.0 handler implementing all 19 SideVeil Proxy methods.
  */
 
 import type { MockRpcHandler } from '@pochita/bridge';
 import {
-  PROXY_METHODS,
-  type ProxyRpcMethodMap,
-  type SubscriptionSummary,
-} from './generated/proxyContract.ts';
-import {
+  applyMockAdvancedConfig,
+  applyMockSmartToggle,
   cloneGroups,
+  cloneSettings,
   cloneStatus,
   cloneSubscription,
   createInitialMockGroups,
+  createInitialMockSettings,
   createInitialMockStatus,
   createInitialMockSubscriptions,
   redactDisplayUrl,
   syntheticDelayForNode,
 } from './mockProxyFixtures.ts';
+import { PROXY_METHODS, type ProxyRpcMethodMap, type SubscriptionSummary } from './types.ts';
 
 type ProxyRpcHandlers = {
   [M in keyof ProxyRpcMethodMap]: (
@@ -38,6 +38,7 @@ export function createMockProxyHandlers(): MockProxyHandlers {
   let groupsUpdatedAtMs = now;
 
   const status = createInitialMockStatus();
+  const settings = createInitialMockSettings();
   let subscriptions = createInitialMockSubscriptions(now);
   const groups = createInitialMockGroups();
 
@@ -102,6 +103,48 @@ export function createMockProxyHandlers(): MockProxyHandlers {
       status.fallbackActive = false;
       delete status.lastError;
       return cloneStatus(status);
+    },
+
+    [PROXY_METHODS.PROXY_GET_SETTINGS]: () => cloneSettings(settings),
+
+    [PROXY_METHODS.PROXY_UPDATE_ADVANCED_CONFIG]: (p) => {
+      applyMockAdvancedConfig(settings, p);
+      status.mixedPort = settings.advanced.mixedPort;
+      return cloneSettings(settings);
+    },
+
+    [PROXY_METHODS.PROXY_UPDATE_SMART_TOGGLE]: (p) => {
+      applyMockSmartToggle(settings, p);
+      return cloneSettings(settings);
+    },
+
+    [PROXY_METHODS.PROXY_EVALUATE_SMART_TOGGLE]: () => {
+      const ssid = settings.smartState.currentSsid;
+      const isTrusted = ssid != null && settings.smartToggle.trustedSsids.includes(ssid);
+      if (isTrusted) {
+        settings.smartState.environment = 'trusted_wifi';
+        settings.smartState.reason = `Trusted Wi-Fi matched (${ssid})`;
+        if (
+          settings.smartToggle.enabled &&
+          settings.smartToggle.autoDisableOnLan &&
+          status.running
+        ) {
+          status.running = false;
+          settings.smartState.autoPaused = true;
+        }
+      } else {
+        settings.smartState.environment = 'external';
+        settings.smartState.reason = 'External network detected';
+        if (
+          settings.smartToggle.enabled &&
+          settings.smartToggle.autoEnableOutsideLan &&
+          settings.smartState.autoPaused
+        ) {
+          status.running = true;
+          settings.smartState.autoPaused = false;
+        }
+      }
+      return cloneSettings(settings);
     },
 
     [PROXY_METHODS.SUBSCRIPTION_LIST]: () => buildSubList(),

@@ -7,6 +7,7 @@ pub mod defaults {
     pub const PLUGIN_ID: &str = "sideveil.proxy";
     pub const DEFAULT_MIXED_PORT: u16 = 7890;
     pub const DEFAULT_CONTROLLER_PORT: u16 = 19090;
+    pub const DEFAULT_OPENCLASH_PORT: u16 = 9090;
     pub const DEFAULT_AUTO_UPDATE_HOURS: u32 = 24;
     pub const DEFAULT_DELAY_TEST_URL: &str = "http://www.gstatic.com/generate_204";
     pub const DEFAULT_DELAY_TIMEOUT_MS: u32 = 3000;
@@ -36,6 +37,10 @@ pub mod methods {
     pub const PROXY_SET_ROUTING_MODE: &str = "proxy.setRoutingMode";
     pub const PROXY_SET_AUTO_UPDATE: &str = "proxy.setAutoUpdate";
     pub const PROXY_ROLLBACK_NETWORK: &str = "proxy.rollbackNetwork";
+    pub const PROXY_GET_SETTINGS: &str = "proxy.getSettings";
+    pub const PROXY_UPDATE_ADVANCED_CONFIG: &str = "proxy.updateAdvancedConfig";
+    pub const PROXY_UPDATE_SMART_TOGGLE: &str = "proxy.updateSmartToggle";
+    pub const PROXY_EVALUATE_SMART_TOGGLE: &str = "proxy.evaluateSmartToggle";
     pub const SUBSCRIPTION_LIST: &str = "subscription.list";
     pub const SUBSCRIPTION_IMPORT: &str = "subscription.import";
     pub const SUBSCRIPTION_REFRESH: &str = "subscription.refresh";

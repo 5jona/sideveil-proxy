@@ -12,6 +12,7 @@
         "PLUGIN_ID": { "value": "sideveil.proxy", "type": "string" },
         "DEFAULT_MIXED_PORT": { "value": 7890, "type": "u16" },
         "DEFAULT_CONTROLLER_PORT": { "value": 19090, "type": "u16" },
+        "DEFAULT_OPENCLASH_PORT": { "value": 9090, "type": "u16" },
         "DEFAULT_AUTO_UPDATE_HOURS": { "value": 24, "type": "u32" },
         "DEFAULT_DELAY_TEST_URL": { "value": "http://www.gstatic.com/generate_204", "type": "string" },
         "DEFAULT_DELAY_TIMEOUT_MS": { "value": 3000, "type": "u32" }
@@ -52,6 +53,37 @@
       "doc": "High-level proxy lifecycle state.",
       "renameAll": "camelCase",
       "variants": [{ "name": "Stopped" }, { "name": "Running" }, { "name": "Fallback" }]
+    },
+    "TunStack": {
+      "doc": "Mihomo TUN userspace TCP/IP stack implementation.",
+      "renameAll": "camelCase",
+      "variants": [{ "name": "Gvisor" }, { "name": "System" }, { "name": "Mixed" }]
+    },
+    "DnsEnhancedMode": {
+      "doc": "Mihomo DNS enhanced interception mode.",
+      "renameAll": "kebab-case",
+      "variants": [{ "name": "FakeIp" }, { "name": "RedirHost" }]
+    },
+    "CoreLogLevel": {
+      "doc": "Mihomo runtime logging verbosity.",
+      "renameAll": "camelCase",
+      "variants": [
+        { "name": "Silent" },
+        { "name": "Error" },
+        { "name": "Warning" },
+        { "name": "Info" },
+        { "name": "Debug" }
+      ]
+    },
+    "SmartNetworkEnv": {
+      "doc": "Detected network environment for OpenClash-aware smart proxy auto-toggle.",
+      "renameAll": "snake_case",
+      "variants": [
+        { "name": "Openclash" },
+        { "name": "TrustedWifi" },
+        { "name": "External" },
+        { "name": "Unknown" }
+      ]
     }
   },
   "structs": {
@@ -231,6 +263,85 @@
         { "name": "group", "type": "string" },
         { "name": "delays", "type": { "map": ["string", { "optional": "u32" }] } }
       ]
+    },
+    "ProxyAdvancedConfig": {
+      "doc": "OpenClash-inspired Mihomo core configuration options.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "ipv6", "type": "bool" },
+        { "name": "tun_stack", "type": { "ref": "TunStack" } },
+        { "name": "unified_delay", "type": "bool" },
+        { "name": "tcp_concurrent", "type": "bool" },
+        { "name": "dns_enhanced_mode", "type": { "ref": "DnsEnhancedMode" } },
+        { "name": "sniff_enabled", "type": "bool" },
+        { "name": "allow_lan", "type": "bool" },
+        { "name": "log_level", "type": { "ref": "CoreLogLevel" } },
+        { "name": "mixed_port", "type": "u16" }
+      ]
+    },
+    "SmartToggleConfig": {
+      "doc": "OpenClash-aware smart proxy auto-toggle preferences.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "enabled", "type": "bool" },
+        { "name": "trusted_ssids", "type": { "list": "string" } },
+        { "name": "probe_openclash", "type": "bool" },
+        { "name": "openclash_port", "type": "u16" },
+        { "name": "auto_disable_on_lan", "type": "bool" },
+        { "name": "auto_enable_outside_lan", "type": "bool" }
+      ]
+    },
+    "SmartToggleRuntimeState": {
+      "doc": "Live smart auto-toggle detection and pause state.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "environment", "type": { "ref": "SmartNetworkEnv" } },
+        { "name": "current_ssid", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "auto_paused", "type": "bool" },
+        { "name": "reason", "type": "string", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "ProxySettingsResponse": {
+      "doc": "Combined advanced proxy settings and smart auto-toggle snapshot.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "advanced", "type": { "ref": "ProxyAdvancedConfig" } },
+        { "name": "smart_toggle", "type": { "ref": "SmartToggleConfig" } },
+        { "name": "smart_state", "type": { "ref": "SmartToggleRuntimeState" } }
+      ]
+    },
+    "UpdateAdvancedConfigParams": {
+      "doc": "Partial or full update payload for ProxyAdvancedConfig.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Default", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "ipv6", "type": "bool", "optional": true, "skipSerializingIfNone": true },
+        { "name": "tun_stack", "type": { "ref": "TunStack" }, "optional": true, "skipSerializingIfNone": true },
+        { "name": "unified_delay", "type": "bool", "optional": true, "skipSerializingIfNone": true },
+        { "name": "tcp_concurrent", "type": "bool", "optional": true, "skipSerializingIfNone": true },
+        { "name": "dns_enhanced_mode", "type": { "ref": "DnsEnhancedMode" }, "optional": true, "skipSerializingIfNone": true },
+        { "name": "sniff_enabled", "type": "bool", "optional": true, "skipSerializingIfNone": true },
+        { "name": "allow_lan", "type": "bool", "optional": true, "skipSerializingIfNone": true },
+        { "name": "log_level", "type": { "ref": "CoreLogLevel" }, "optional": true, "skipSerializingIfNone": true },
+        { "name": "mixed_port", "type": "u16", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "UpdateSmartToggleParams": {
+      "doc": "Partial or full update payload for SmartToggleConfig.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Default", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "enabled", "type": "bool", "optional": true, "skipSerializingIfNone": true },
+        { "name": "trusted_ssids", "type": { "list": "string" }, "optional": true, "skipSerializingIfNone": true },
+        { "name": "probe_openclash", "type": "bool", "optional": true, "skipSerializingIfNone": true },
+        { "name": "openclash_port", "type": "u16", "optional": true, "skipSerializingIfNone": true },
+        { "name": "auto_disable_on_lan", "type": "bool", "optional": true, "skipSerializingIfNone": true },
+        { "name": "auto_enable_outside_lan", "type": "bool", "optional": true, "skipSerializingIfNone": true }
+      ]
     }
   },
   "rpcs": {
@@ -240,6 +351,10 @@
     "PROXY_SET_ROUTING_MODE": { "method": "proxy.setRoutingMode", "params": { "ref": "SetRoutingModeParams" }, "result": { "ref": "ProxyStatusResponse" } },
     "PROXY_SET_AUTO_UPDATE": { "method": "proxy.setAutoUpdate", "params": { "ref": "SetAutoUpdateParams" }, "result": { "ref": "ProxyStatusResponse" } },
     "PROXY_ROLLBACK_NETWORK": { "method": "proxy.rollbackNetwork", "params": null, "result": { "ref": "ProxyStatusResponse" } },
+    "PROXY_GET_SETTINGS": { "method": "proxy.getSettings", "params": null, "result": { "ref": "ProxySettingsResponse" } },
+    "PROXY_UPDATE_ADVANCED_CONFIG": { "method": "proxy.updateAdvancedConfig", "params": { "ref": "UpdateAdvancedConfigParams" }, "result": { "ref": "ProxySettingsResponse" } },
+    "PROXY_UPDATE_SMART_TOGGLE": { "method": "proxy.updateSmartToggle", "params": { "ref": "UpdateSmartToggleParams" }, "result": { "ref": "ProxySettingsResponse" } },
+    "PROXY_EVALUATE_SMART_TOGGLE": { "method": "proxy.evaluateSmartToggle", "params": null, "result": { "ref": "ProxySettingsResponse" } },
     "SUBSCRIPTION_LIST": { "method": "subscription.list", "params": null, "result": { "ref": "SubscriptionListResponse" } },
     "SUBSCRIPTION_IMPORT": { "method": "subscription.import", "params": { "ref": "SubscriptionImportParams" }, "result": { "ref": "SubscriptionImportResponse" } },
     "SUBSCRIPTION_REFRESH": { "method": "subscription.refresh", "params": { "ref": "SubscriptionIdParams" }, "result": { "ref": "SubscriptionRefreshResponse" } },
@@ -267,12 +382,127 @@
       "target": "rust",
       "path": "../daemon/crates/proxy-core/src/generated/models.rs",
       "header": "Source: contracts/proxy.contract.json",
-      "include": { "enums": true, "structs": true }
+      "include": {
+        "enums": ["ProxyMode", "RoutingMode", "ProxyRunState"],
+        "structs": [
+          "SubscriptionUserInfo",
+          "SubscriptionSummary",
+          "ProxyNodeView",
+          "ProxyGroupView",
+          "ProxyStatusResponse",
+          "SetEnabledParams",
+          "SetModeParams",
+          "SetRoutingModeParams",
+          "SetAutoUpdateParams",
+          "SubscriptionListResponse",
+          "SubscriptionImportParams",
+          "SubscriptionImportResponse",
+          "SubscriptionIdParams",
+          "SubscriptionRefreshResponse",
+          "NodesListResponse",
+          "SelectNodeParams",
+          "SelectNodeResponse",
+          "TestDelayParams",
+          "TestDelayResponse",
+          "TestGroupDelayParams",
+          "TestGroupDelayResponse"
+        ]
+      }
+    },
+    {
+      "target": "rust",
+      "path": "../daemon/crates/proxy-core/src/generated/settings.rs",
+      "header": "Source: contracts/proxy.contract.json",
+      "include": {
+        "enums": ["TunStack", "DnsEnhancedMode", "CoreLogLevel", "SmartNetworkEnv"],
+        "structs": [
+          "ProxyAdvancedConfig",
+          "SmartToggleConfig",
+          "SmartToggleRuntimeState",
+          "ProxySettingsResponse",
+          "UpdateAdvancedConfigParams",
+          "UpdateSmartToggleParams"
+        ]
+      }
+    },
+    {
+      "target": "ts",
+      "path": "../webui/src/generated/proxyModels.ts",
+      "header": "Source: contracts/proxy.contract.json",
+      "include": {
+        "enums": ["ProxyMode", "RoutingMode", "ProxyRunState"],
+        "structs": [
+          "SubscriptionUserInfo",
+          "SubscriptionSummary",
+          "ProxyNodeView",
+          "ProxyGroupView",
+          "ProxyStatusResponse",
+          "SetEnabledParams",
+          "SetModeParams",
+          "SetRoutingModeParams",
+          "SetAutoUpdateParams",
+          "SubscriptionListResponse",
+          "SubscriptionImportParams",
+          "SubscriptionImportResponse",
+          "SubscriptionIdParams",
+          "SubscriptionRefreshResponse",
+          "NodesListResponse",
+          "SelectNodeParams",
+          "SelectNodeResponse",
+          "TestDelayParams",
+          "TestDelayResponse",
+          "TestGroupDelayParams",
+          "TestGroupDelayResponse"
+        ]
+      }
+    },
+    {
+      "target": "ts",
+      "path": "../webui/src/generated/proxySettings.ts",
+      "header": "Source: contracts/proxy.contract.json",
+      "include": {
+        "enums": ["TunStack", "DnsEnhancedMode", "CoreLogLevel", "SmartNetworkEnv"],
+        "structs": [
+          "ProxyAdvancedConfig",
+          "SmartToggleConfig",
+          "SmartToggleRuntimeState",
+          "ProxySettingsResponse",
+          "UpdateAdvancedConfigParams",
+          "UpdateSmartToggleParams"
+        ]
+      }
     },
     {
       "target": "ts",
       "path": "../webui/src/generated/proxyContract.ts",
       "header": "Source: contracts/proxy.contract.json",
+      "imports": [
+        "import type {",
+        "  NodesListResponse,",
+        "  ProxyStatusResponse,",
+        "  SelectNodeParams,",
+        "  SelectNodeResponse,",
+        "  SetAutoUpdateParams,",
+        "  SetEnabledParams,",
+        "  SetModeParams,",
+        "  SetRoutingModeParams,",
+        "  SubscriptionIdParams,",
+        "  SubscriptionImportParams,",
+        "  SubscriptionImportResponse,",
+        "  SubscriptionListResponse,",
+        "  SubscriptionRefreshResponse,",
+        "  TestDelayParams,",
+        "  TestDelayResponse,",
+        "  TestGroupDelayParams,",
+        "  TestGroupDelayResponse,",
+        "} from './proxyModels.ts';",
+        "import type {",
+        "  ProxySettingsResponse,",
+        "  UpdateAdvancedConfigParams,",
+        "  UpdateSmartToggleParams,",
+        "} from './proxySettings.ts';"
+      ],
+      "include": { "constants": true, "rpcs": true, "events": true },
       "methodsConstName": "PROXY_METHODS",
       "rpcMapName": "ProxyRpcMethodMap",
       "eventsConstName": "PROXY_EVENTS",

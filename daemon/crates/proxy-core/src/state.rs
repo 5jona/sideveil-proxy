@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::subscription::redact_url;
-use crate::types::{ProxyMode, RoutingMode, SubscriptionSummary, SubscriptionUserInfo};
+use crate::types::{
+    ProxyAdvancedConfig, ProxyMode, RoutingMode, SmartToggleConfig, SubscriptionSummary,
+    SubscriptionUserInfo, sanitize_mixed_port,
+};
 use crate::{DEFAULT_AUTO_UPDATE_HOURS, DEFAULT_MIXED_PORT};
 
 const STATE_FILE_NAME: &str = "state.json";
@@ -93,6 +96,12 @@ pub struct PersistedState {
     pub subscriptions: Vec<StoredSubscription>,
     /// Persisted `group -> node` selections replayed on core startup and reload.
     pub selected_nodes: BTreeMap<String, String>,
+    /// OpenClash-inspired Mihomo core configuration preferences.
+    #[serde(default)]
+    pub advanced: ProxyAdvancedConfig,
+    /// OpenClash-aware smart proxy auto-toggle preferences.
+    #[serde(default)]
+    pub smart_toggle: SmartToggleConfig,
 }
 
 impl Default for PersistedState {
@@ -106,7 +115,18 @@ impl Default for PersistedState {
             active_subscription_id: None,
             subscriptions: Vec::new(),
             selected_nodes: BTreeMap::new(),
+            advanced: ProxyAdvancedConfig::default(),
+            smart_toggle: SmartToggleConfig::default(),
         }
+    }
+}
+
+impl PersistedState {
+    /// Clamps persisted settings to safe bounds and synchronizes `mixed_port` with `advanced.mixed_port`.
+    pub fn sanitize(&mut self) {
+        self.advanced.sanitize();
+        self.smart_toggle.sanitize();
+        self.mixed_port = self.advanced.mixed_port;
     }
 }
 
@@ -137,7 +157,18 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StateError> {
 pub fn load_state(data_dir: &Path) -> Result<PersistedState, StateError> {
     let path = data_dir.join(STATE_FILE_NAME);
     match fs::read_to_string(&path) {
-        Ok(raw) => Ok(serde_json::from_str(&raw)?),
+        Ok(raw) => {
+            let value: serde_json::Value = serde_json::from_str(&raw)?;
+            let has_advanced = value
+                .get("advanced")
+                .is_some_and(serde_json::Value::is_object);
+            let mut state: PersistedState = serde_json::from_value(value)?;
+            if !has_advanced {
+                state.advanced.mixed_port = sanitize_mixed_port(state.mixed_port);
+            }
+            state.sanitize();
+            Ok(state)
+        }
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(PersistedState::default()),
         Err(err) => Err(StateError::Io(err)),
     }

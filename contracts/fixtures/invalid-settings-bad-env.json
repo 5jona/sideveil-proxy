@@ -1,0 +1,8 @@
+{
+  "$def": "SmartToggleRuntimeState",
+  "invalid": true,
+  "data": {
+    "environment": "invalid_env",
+    "autoPaused": false
+  }
+}

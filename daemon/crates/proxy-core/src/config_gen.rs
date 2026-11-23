@@ -11,7 +11,7 @@ use serde_yaml_ng::{Mapping, Value};
 
 use self::dns::{DEFAULT_FALLBACK_NAMESERVERS, DEFAULT_PLAIN_NAMESERVERS, apply_dns_block};
 use crate::subscription::{SubscriptionError, parse_clash_yaml_mapping};
-use crate::types::{ProxyMode, RoutingMode};
+use crate::types::{DnsEnhancedMode, ProxyAdvancedConfig, ProxyMode, RoutingMode};
 
 /// Conflicting listener and external UI keys stripped from subscription root mappings.
 const CONFLICTING_ROOT_KEYS: &[&str] = &[
@@ -69,6 +69,12 @@ pub struct ProxySynthesisOptions {
     pub unified_delay: bool,
     /// Enable concurrent TCP dialing across resolved IPs (`true` by default).
     pub tcp_concurrent: bool,
+    /// Permit LAN clients to connect to the local mixed listener (`false` by default).
+    pub allow_lan: bool,
+    /// Inject an OpenClash-style TLS/HTTP/QUIC domain sniffer block (`false` by default).
+    pub sniff_enabled: bool,
+    /// DNS enhanced interception mode (`fake-ip` by default, or `redir-host`).
+    pub dns_enhanced_mode: DnsEnhancedMode,
     /// Userspace TUN TCP/IP stack implementation (`"gvisor"` by default).
     pub tun_stack: String,
     /// Loopback DNS listener address (`"127.0.0.1:1053"` by default).
@@ -88,6 +94,9 @@ impl Default for ProxySynthesisOptions {
             ipv6: true,
             unified_delay: true,
             tcp_concurrent: true,
+            allow_lan: false,
+            sniff_enabled: false,
+            dns_enhanced_mode: DnsEnhancedMode::FakeIp,
             tun_stack: "gvisor".to_owned(),
             dns_listen: "127.0.0.1:1053".to_owned(),
             fake_ip_range: "198.18.0.1/16".to_owned(),
@@ -99,6 +108,23 @@ impl Default for ProxySynthesisOptions {
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect(),
+        }
+    }
+}
+
+impl ProxySynthesisOptions {
+    /// Builds synthesis options from persisted OpenClash-inspired [`ProxyAdvancedConfig`].
+    pub fn from_advanced(cfg: &ProxyAdvancedConfig) -> Self {
+        Self {
+            log_level: cfg.log_level.as_mihomo_str().to_owned(),
+            ipv6: cfg.ipv6,
+            unified_delay: cfg.unified_delay,
+            tcp_concurrent: cfg.tcp_concurrent,
+            allow_lan: cfg.allow_lan,
+            sniff_enabled: cfg.sniff_enabled,
+            dns_enhanced_mode: cfg.dns_enhanced_mode,
+            tun_stack: cfg.tun_stack.as_mihomo_str().to_owned(),
+            ..Self::default()
         }
     }
 }
@@ -137,8 +163,15 @@ pub fn synthesize_mihomo_config_with_options(
     }
 
     root.insert(ykey("mixed-port"), Value::Number(opts.mixed_port.into()));
-    root.insert(ykey("allow-lan"), Value::Bool(false));
-    root.insert(ykey("bind-address"), ystr("127.0.0.1"));
+    root.insert(ykey("allow-lan"), Value::Bool(synthesis.allow_lan));
+    root.insert(
+        ykey("bind-address"),
+        ystr(if synthesis.allow_lan {
+            "*"
+        } else {
+            "127.0.0.1"
+        }),
+    );
     root.insert(ykey("mode"), ystr(opts.proxy_mode.as_mihomo_str()));
     root.insert(ykey("log-level"), ystr(&synthesis.log_level));
     root.insert(ykey("external-controller"), ystr(&opts.controller_addr));
@@ -162,9 +195,53 @@ pub fn synthesize_mihomo_config_with_options(
 
     root.insert(ykey("tun"), build_tun_block(opts, synthesis));
     apply_dns_block(&mut root, synthesis);
+    if synthesis.sniff_enabled {
+        root.insert(ykey("sniffer"), build_sniffer_block());
+    } else {
+        root.remove(ykey("sniffer"));
+    }
 
     let out = serde_yaml_ng::to_string(&Value::Mapping(root))?;
     Ok(out)
+}
+
+fn build_sniffer_block() -> Value {
+    let mut sniffer = Mapping::new();
+    sniffer.insert(ykey("enable"), Value::Bool(true));
+    sniffer.insert(ykey("parse-pure-ip"), Value::Bool(true));
+
+    let mut protocols = Mapping::new();
+
+    let mut tls = Mapping::new();
+    tls.insert(
+        ykey("ports"),
+        Value::Sequence(vec![
+            Value::Number(443u16.into()),
+            Value::Number(8443u16.into()),
+        ]),
+    );
+    protocols.insert(ykey("TLS"), Value::Mapping(tls));
+
+    let mut http = Mapping::new();
+    http.insert(
+        ykey("ports"),
+        Value::Sequence(vec![Value::Number(80u16.into()), ystr("8080-8880")]),
+    );
+    http.insert(ykey("override-destination"), Value::Bool(true));
+    protocols.insert(ykey("HTTP"), Value::Mapping(http));
+
+    let mut quic = Mapping::new();
+    quic.insert(
+        ykey("ports"),
+        Value::Sequence(vec![
+            Value::Number(443u16.into()),
+            Value::Number(8443u16.into()),
+        ]),
+    );
+    protocols.insert(ykey("QUIC"), Value::Mapping(quic));
+
+    sniffer.insert(ykey("sniff"), Value::Mapping(protocols));
+    Value::Mapping(sniffer)
 }
 
 fn build_tun_block(opts: &RuntimeConfigOptions, synthesis: &ProxySynthesisOptions) -> Value {

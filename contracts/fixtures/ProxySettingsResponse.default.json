@@ -1,0 +1,25 @@
+{
+  "advanced": {
+    "ipv6": true,
+    "tunStack": "gvisor",
+    "unifiedDelay": true,
+    "tcpConcurrent": true,
+    "dnsEnhancedMode": "fake-ip",
+    "sniffEnabled": false,
+    "allowLan": false,
+    "logLevel": "warning",
+    "mixedPort": 7890
+  },
+  "smartToggle": {
+    "enabled": false,
+    "trustedSsids": [],
+    "probeOpenclash": true,
+    "openclashPort": 9090,
+    "autoDisableOnLan": true,
+    "autoEnableOutsideLan": true
+  },
+  "smartState": {
+    "environment": "unknown",
+    "autoPaused": false
+  }
+}

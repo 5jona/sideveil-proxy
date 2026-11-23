@@ -233,3 +233,60 @@ fn missing_dns_block_enables_ipv6_and_default_proxy_server_nameserver() {
         DEFAULT_PLAIN_NAMESERVERS
     );
 }
+
+#[test]
+fn openclash_advanced_options_synthesize_sniffer_redir_host_and_allow_lan() {
+    let adv = crate::types::ProxyAdvancedConfig {
+        ipv6: false,
+        tun_stack: crate::types::TunStack::Mixed,
+        unified_delay: false,
+        tcp_concurrent: false,
+        dns_enhanced_mode: DnsEnhancedMode::RedirHost,
+        sniff_enabled: true,
+        allow_lan: true,
+        log_level: crate::types::CoreLogLevel::Debug,
+        mixed_port: 7895,
+    };
+    let mut opts = sample_opts(RoutingMode::Tun);
+    opts.mixed_port = adv.mixed_port;
+    let synthesis = ProxySynthesisOptions::from_advanced(&adv);
+    let rendered =
+        synthesize_mihomo_config_with_options(BASE_SUB_YAML, &opts, &synthesis).expect("synth");
+    let doc: Mapping = serde_yaml_ng::from_str(&rendered).expect("valid YAML");
+
+    assert_eq!(m_u64(&doc, "mixed-port"), Some(7895));
+    assert_eq!(m_bool(&doc, "allow-lan"), Some(true));
+    assert_eq!(m_str(&doc, "bind-address"), Some("*"));
+    assert_eq!(m_bool(&doc, "ipv6"), Some(false));
+    assert_eq!(m_bool(&doc, "unified-delay"), Some(false));
+    assert_eq!(m_bool(&doc, "tcp-concurrent"), Some(false));
+    assert_eq!(m_str(&doc, "log-level"), Some("debug"));
+
+    let tun = doc
+        .get(ykey("tun"))
+        .and_then(Value::as_mapping)
+        .expect("tun");
+    assert_eq!(m_str(tun, "stack"), Some("mixed"));
+
+    let dns = doc
+        .get(ykey("dns"))
+        .and_then(Value::as_mapping)
+        .expect("dns");
+    assert_eq!(m_bool(dns, "ipv6"), Some(false));
+    assert_eq!(m_str(dns, "enhanced-mode"), Some("redir-host"));
+    assert!(dns.get(ykey("fake-ip-range")).is_none());
+
+    let sniffer = doc
+        .get(ykey("sniffer"))
+        .and_then(Value::as_mapping)
+        .expect("sniffer block");
+    assert_eq!(m_bool(sniffer, "enable"), Some(true));
+    assert_eq!(m_bool(sniffer, "parse-pure-ip"), Some(true));
+    let protocols = sniffer
+        .get(ykey("sniff"))
+        .and_then(Value::as_mapping)
+        .expect("sniff protocols");
+    assert!(protocols.contains_key(ykey("TLS")));
+    assert!(protocols.contains_key(ykey("HTTP")));
+    assert!(protocols.contains_key(ykey("QUIC")));
+}

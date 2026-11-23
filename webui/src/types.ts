@@ -7,6 +7,8 @@ import { PROXY_METHODS } from './generated/proxyContract.ts';
 
 export { delayTone, formatBytes, formatExpireDate } from './formatters.ts';
 export * from './generated/proxyContract.ts';
+export * from './generated/proxyModels.ts';
+export * from './generated/proxySettings.ts';
 
 /** Alias of generated {@link PROXY_METHODS} preserved for existing callers. */
 export const RPC_METHODS = PROXY_METHODS;

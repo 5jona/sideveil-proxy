@@ -1,0 +1,27 @@
+{
+  "advanced": {
+    "ipv6": false,
+    "tunStack": "mixed",
+    "unifiedDelay": true,
+    "tcpConcurrent": true,
+    "dnsEnhancedMode": "redir-host",
+    "sniffEnabled": true,
+    "allowLan": true,
+    "logLevel": "info",
+    "mixedPort": 7892
+  },
+  "smartToggle": {
+    "enabled": true,
+    "trustedSsids": ["HomeWifi-5G", "Lab-LAN"],
+    "probeOpenclash": true,
+    "openclashPort": 9090,
+    "autoDisableOnLan": true,
+    "autoEnableOutsideLan": true
+  },
+  "smartState": {
+    "environment": "openclash",
+    "currentSsid": "HomeWifi-5G",
+    "autoPaused": true,
+    "reason": "OpenClash detected on default gateway"
+  }
+}
