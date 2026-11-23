@@ -153,7 +153,7 @@ impl MihomoApiClient {
         node: &str,
         test_url: &str,
         timeout_ms: u32,
-    ) -> Result<u32, MihomoApiError> {
+    ) -> Result<Option<u32>, MihomoApiError> {
         let encoded_node = percent_encode_segment(node);
         let resp = self
             .client
@@ -171,7 +171,7 @@ impl MihomoApiClient {
             });
         }
         let parsed: DelayResp = resp.json().await?;
-        Ok(parsed.delay)
+        Ok((parsed.delay > 0).then_some(parsed.delay))
     }
 
     pub async fn test_group_delay(
@@ -258,7 +258,7 @@ fn build_group_views(
                 name: entry.name.clone(),
                 group_type: entry.proxy_type.clone(),
                 selected: entry.now.clone().unwrap_or_default(),
-                selectable: matches!(entry.proxy_type.as_str(), "Selector" | "Fallback"),
+                selectable: entry.proxy_type == "Selector",
                 nodes,
             }
         })
@@ -332,6 +332,10 @@ mod tests {
         let views = build_group_views(&proxies, &order);
         let names: Vec<&str> = views.iter().map(|g| g.name.as_str()).collect();
         assert_eq!(names, vec!["Zeta", "Alpha", "Unlisted-A", "Unlisted-B"]);
+        assert!(views[0].selectable);
+        assert!(!views[1].selectable);
+        assert!(!views[2].selectable);
+        assert!(views[3].selectable);
         assert_eq!(views[0].nodes[0].delay_ms, Some(42));
     }
 }
