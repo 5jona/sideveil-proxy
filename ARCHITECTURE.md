@@ -10,7 +10,7 @@
 | --- | --- |
 | `daemon/crates/proxy-core/src/lib.rs` | Shared constants (`PLUGIN_ID`, `DEFAULT_MIXED_PORT = 7890`, `DEFAULT_CONTROLLER_PORT = 19090`, delay defaults). |
 | `daemon/crates/proxy-core/src/types.rs` | Domain models (`ProxyMode`, `RoutingMode`, `ProxyStatusResponse`, `ProxyGroupView`, `ProxyNodeView`, `SubscriptionSummary`, `SubscriptionUserInfo`). |
-| `daemon/crates/proxy-core/src/rpc.rs` | Single source of truth for the 15 JSON-RPC 2.0 method names, 2 event names, and request/response DTOs. |
+| `daemon/crates/proxy-core/src/rpc.rs` | Single source of truth for the 26 JSON-RPC 2.0 method names, 2 event names, and request/response DTOs (generated from `contracts/proxy.contract.json`). |
 | `daemon/crates/proxy-core/src/state.rs` | `PersistedState` schema, path-traversal-safe subscription IDs (`[a-z0-9_-]`), atomic file writes (`tmp -> fsync -> rename`), auto-refresh boundary checks. |
 | `daemon/crates/proxy-core/src/subscription.rs` | ClashMeta YAML validation (`proxies` / `proxy-providers`), `Subscription-Userinfo` parsing, URL validation and credential/token redaction. |
 | `daemon/crates/proxy-core/src/groups.rs` | Offline strategy group extraction for pre-start UI preview and YAML declaration order preservation. |
@@ -24,20 +24,20 @@
 | `daemon/crates/sideveil-proxy-daemon/src/hub_client.rs` | `sideveil-plugin-sdk` client (`PluginBackendRunner` / `PluginRpcHandler` / `CancellationToken`) handling `hub.sock` NDJSON framing, 10 MiB cap, reconnect backoff, and reliable event push. |
 | `daemon/crates/sideveil-proxy-daemon/src/mihomo_api.rs` | Loopback Bearer-authenticated REST client (`127.0.0.1:19090`) and group view builder. |
 | `daemon/crates/sideveil-proxy-daemon/src/fetcher.rs` | Shared `reqwest::Client` subscription fetcher with streaming 8 MiB byte cap and redirect target re-validation. |
-| `daemon/crates/sideveil-proxy-daemon/src/routing.rs` | Idempotent IPv4/IPv6 policy routing & netfilter executor, TUN interface waiter, and 3s TCP canary probe. |
-| `daemon/crates/sideveil-proxy-daemon/src/routing/plan.rs` | Pure, unit-tested command planner for IPv4/IPv6 apply and rollback sequences. |
+| `daemon/crates/sideveil-proxy-daemon/src/routing.rs` | Idempotent IPv4/IPv6 policy routing & netfilter executor (`iptables -w 5`), TUN interface waiter, and 3s TCP canary probe. |
+| `daemon/crates/sideveil-proxy-daemon/src/routing/plan.rs`, `plan/{mangle,filter}.rs`, `apps.rs` | Pure, unit-tested command planner for IPv4/IPv6 mangle/filter apply & rollback, multi-user `--uid-owner` app split-tunneling, and GKI 6.12 `xt_addrtype` fallback. |
+| `daemon/crates/sideveil-proxy-daemon/src/{diagnostics,smart_toggle}.rs`, `controller/telemetry.rs` | 6-item live proxy diagnostics, OpenClash-aware smart auto-toggle, and real-time traffic/connection management. |
 
 ### WebUI, Manifest & Module Scripts
 
 | File / Directory | Primary Responsibility |
 | --- | --- |
-| `plugin/manifest.json`, `webui/src/manifest.ts` | Dual-mirrored plugin descriptor (`id: sideveil.proxy`, `backend: uds-native`, `capabilities: ["haptics"]`, `widthDp: 340`). Verified identical by `webui/test/standards.test.mjs`. |
-| `webui/src/ProxyPluginApp.tsx` | Drawer root provider stack (`ThemeProvider`, `ToastProvider`, `SideVeilPluginProvider`) and tab shell. |
+| `plugin/manifest.json`, `webui/src/manifest.ts` | Dual-mirrored plugin descriptor (`id: sideveil.proxy`, `backend: uds-native`, `capabilities: ["haptics", "toast", "clipboard", "network-context"]`, `widthDp: 344`). Verified identical by `webui/test/contracts.test.mjs`. |
+| `webui/src/ProxyPluginApp.tsx` | Drawer root provider stack (`ThemeProvider`, `ToastProvider`, `SideVeilPluginProvider`) and 4-tab swipeable shell (`nodes`, `activity`, `subscriptions`, `settings`). |
 | `webui/src/types.ts`, `webui/src/useProxyRpc.ts` | Generated TypeScript RPC contracts mirroring `proxy-core` and zero-re-render `useTypedPluginClient` invokers. |
-| `webui/src/useProxyController.ts`, `webui/src/useProxyNodeActions.ts`, `webui/src/nodeState.ts` | Drawer controller state, event subscriptions, and immutable in-place node/delay patching. |
-| `webui/src/useSyncedTheme.ts`, `webui/src/mockProxyBridge.ts` | Host theme synchronization (`config.get`) and browser preview mock RPC handler. |
-| `webui/src/components/{StatusBarCard,NodesTab,NodeRowCard,SubscriptionsTab,SettingsTab}.tsx` | Compact 340dp `native-glass` presentation components (Simplified Chinese `zh-CN` UI copy). |
-| `service.sh`, `customize.sh`, `uninstall.sh` | Boot supervisor (root cgroup, rotating stderr log, crash rollback), KSU upgrade asset cleanup, and full teardown. |
+| `webui/src/useProxyController.ts`, `useProxyNodeActions.ts`, `useProxyTelemetry.ts`, `nodeState.ts` | Drawer controller state, event subscriptions, live traffic/connection polling, and immutable in-place node/delay patching. |
+| `webui/src/components/{StatusBarCard,NodesTab,NodeRowCard,ActivityTab,ConnectionsCard,DiagnosticsCard,SubscriptionsTab,SettingsTab,AppRoutingCard}.tsx` | Compact 344dp `native-glass` presentation components (Simplified Chinese `zh-CN` UI copy). |
+| `service.sh`, `customize.sh`, `uninstall.sh`, `geodata/` | Boot supervisor (root cgroup, rotating stderr log, crash rollback), KSU upgrade asset cleanup, bundled `country.mmdb`/`geosite.dat`, and full teardown. |
 | `build.sh`, `reload.sh`, `scripts/{fetch-mihomo,aarch64-android-linker}.sh`, `mise.toml` | Quality gates, NDK cross-compile, version-cached Mihomo fetch, module zip packaging, and SSH/ADB hot-reload. |
 
 ## 2. Process Topology & Supervision
@@ -66,15 +66,19 @@ flowchart TD
 
 ## 3. Android 16+ Dual-Stack TUN Routing & Fail-Safe Rollback
 
-Pure command sequences are built and unit-tested in `routing/plan.rs` and executed by `routing.rs` via `iptables-legacy` / `ip6tables-legacy` (falling back to `iptables` / `ip6tables`).
+Pure command sequences are built and unit-tested in `routing/plan.rs` (`plan/mangle.rs`, `plan/filter.rs`) and executed by `routing.rs` via `iptables-legacy -w 5` / `ip6tables-legacy -w 5` (falling back to `iptables` / `ip6tables`).
 
 | Layer | IPv4 Configuration | IPv6 Configuration | Safety Invariant |
 | --- | --- | --- | --- |
-| TUN Interface | `sideveil-tun0` (`stack: gvisor`, `auto-route: false`) | Shared `sideveil-tun0` (`ipv6: true`) | Mihomo creates the device; daemon owns all Linux policy routing. |
-| Policy Table & Rule | `ip route replace default dev sideveil-tun0 table 2024`; `ip rule add fwmark 0x00400000/0xfff00000 lookup 2024 pref 15000` | `ip -6 route replace default dev sideveil-tun0 table 2024`; `ip -6 rule add fwmark 0x00400000/0xfff00000 lookup 2024 pref 15000` | Never mutates `table main` or Android `netd` tables; IPv6 degrades gracefully if kernel IPv6 policy tables are unavailable. |
+| TUN Interface | `sideveil-tun0` (`inet4-address: 172.19.0.1/30`, `mtu: 1500`, `stack: gvisor`, `auto-route: false`) | Shared `sideveil-tun0` (`inet6-address: fdfe:dcba:9876::1/126`, `ipv6: true`, `fake-ip-range6: fc00::/18`) | Full IPv4+IPv6 dual-stack; Mihomo creates the device while daemon owns all Linux policy routing. |
+| Policy Table & Rule | `ip route replace default dev sideveil-tun0 table 2024`; `ip rule add fwmark 0x00400000/0xfff00000 lookup 2024 pref 9000` | `ip -6 route replace default dev sideveil-tun0 table 2024`; `ip -6 rule add fwmark 0x00400000/0xfff00000 lookup 2024 pref 9000` | **`pref 9000` beats Android `netd` explicit-network rules (`pref 13000`/`14000`)** so `Network.bindSocket()` clients (Google Cronet, GMS, Play, Chrome) enter TUN instead of leaking Fake-IPs to physical gateways. Cleanup also removes legacy `pref 15000`. |
 | High-Bit Fwmarks | TUN `0x0040_0000`, Mihomo bypass `0x0020_0000`, mask `0xfff0_0000` | Identical (`0x0040_0000` / `0x0020_0000` / `0xfff0_0000`) | Preserves Android `netd` low 20 bits (`0x000fffff`); rollback matches exact `fwmark` + `table` on deletion. |
-| Mangle Chains | `SIDEVEIL_PROXY_OUT` (`OUTPUT`), `SIDEVEIL_PROXY_PRE` (`PREROUTING`) | Mirror `SIDEVEIL_PROXY_OUT` / `SIDEVEIL_PROXY_PRE` in `ip6tables-legacy` | Marks unbypassed TCP/UDP packets with `0x0040_0000/0xfff0_0000`. |
-| Mandatory Bypasses | Mark `0x0020_0000`, ifaces (`lo`, `ovnet0`, `vgate0`, `sideveil-tun0`), TCP ports (`22`, `853`, `2222`, `5555`), RFC1918/loopback/CGNAT/link-local/multicast | Mark `0x0020_0000`, same ifaces & TCP ports, `::1/128`, `fc00::/7`, `fe80::/10`, `ff00::/8` | Prevents proxy loops and preserves Strata SSH/ADB, Android Private DNS DoT, and local/multicast links. |
+| Mangle & Filter Chains | `SIDEVEIL_PROXY_OUT` / `SIDEVEIL_PROXY_PRE` (mangle) + `SIDEVEIL_PROXY_FLT` (`filter OUTPUT`) | Mirror IPv6 mangle & filter chains in `ip6tables-legacy` | Marks unbypassed TCP/UDP with `0x0040_0000/0xfff0_0000`; filter chain actively `REJECT`s non-proxy `tcp/udp 853` (Android Private DNS DoT, forcing `<1ms` fallback to hijacked `:53`) and optionally `udp/443` QUIC (default on, configurable). |
+| Bypasses, Fake-IP Order & App Routing | Mark `0x0020_0000`, `-m socket -j RETURN`, ifaces (`lo`, `ovnet0`, `vgate0`, `sideveil-tun0`), TCP ports (`22`, `2222`, `5555`), multi-user `--uid-owner` rules, RFC1918/loopback/CGNAT/multicast | Same bypasses, with **`fc00::/18` (IPv6 Fake-IP) marked strictly BEFORE `fc00::/7` (ULA) bypass**, plus `::1/128`, `fe80::/10`, `ff00::/8` | Prevents proxy loops and preserves Strata SSH/ADB without leaking DNS over `853` or bypassing IPv6 Fake-IPs. |
+
+### Empirical Android 16 / GKI 6.12 & Mihomo Findings
+- **Missing `xt_addrtype` on Stock GKI 6.12**: Android 16 GKI 6.12 kernels omit `xt_addrtype` from `/proc/net/ip_tables_matches`. `plan/mangle.rs` therefore relies on mandatory `-m socket -j RETURN` and applies `-m addrtype --dst-type LOCAL` strictly as best-effort so missing `xt_addrtype` never triggers a TUN rollback.
+- **Mihomo `fake-ip-filter` Wildcard Grammar**: Mihomo `v1.19+` requires `*` wildcards to occupy an entire DNS label (partial wildcards like `alt*-mtalk.google.com` fail `mihomo -t` startup validation). Always enumerate explicit labels (`alt1-mtalk.google.com`–`alt8-mtalk.google.com`) or full-label domain wildcards (`+.oppomobile.com`, `+.svr.oplus.com`) and verify generated configs with `mihomo -t`.
 
 ### Fail-Safe Rollback Matrix
 
@@ -144,8 +148,8 @@ flowchart LR
 | `ipv6`, `unified-delay`, `tcp-concurrent` | `true`, `true`, `true` | Dual-stack outbound dialing and fast node handshakes. |
 | `find-process-mode` | `"off"` | Avoids Android procfs scan overhead and SELinux denials. |
 | `routing-mark` | `0x0020_0000` (TUN only; removed in `local`) | Loops Mihomo outbound sockets past `SIDEVEIL_PROXY_OUT`. |
-| `tun` | `device: sideveil-tun0`, `stack: gvisor`, `auto-route: false`, `dns-hijack: [any:53, tcp://any:53]` | Daemon retains deterministic routing and rollback control. |
-| `dns` | `listen: 127.0.0.1:1053`, `ipv6: true`, strips `system` from `default-nameserver` | Prevents Android bionic `resolv.conf` failures; preserves subscription `nameserver-policy`. |
+| `tun` | `device: sideveil-tun0`, `inet4-address: [172.19.0.1/30]`, `inet6-address: [fdfe:dcba:9876::1/126]`, `mtu: 1500`, `stack: gvisor`, `auto-route: false`, `dns-hijack: [any:53, tcp://any:53]` | Full dual-stack TUN while daemon retains deterministic routing and rollback control. |
+| `dns` | `listen: 127.0.0.1:1053`, `ipv6: true`, `fake-ip-range6: fc00::/18`, `respect-rules: true`, `store-fake-ip`, Android/GMS/FCM/ColorOS `fake-ip-filter`, strips `system` from `default-nameserver` | Prevents Android bionic `resolv.conf` failures, DNS leaks, and Fake-IP blackholes across GMS/FCM; preserves subscription `nameserver-policy`. |
 
 ## 6. WebUI Hook Architecture & `native-glass` 340dp Rules
 
