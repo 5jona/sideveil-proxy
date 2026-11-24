@@ -6,8 +6,37 @@ use super::{ProxySynthesisOptions, ykey, ystr, ystr_seq};
 use crate::types::DnsEnhancedMode;
 
 pub(super) const DEFAULT_PLAIN_NAMESERVERS: &[&str] = &["223.5.5.5", "119.29.29.29"];
+pub(super) const DEFAULT_DOMESTIC_DOH_NAMESERVERS: &[&str] = &[
+    "https://dns.alidns.com/dns-query",
+    "https://doh.pub/dns-query",
+];
 pub(super) const DEFAULT_FALLBACK_NAMESERVERS: &[&str] =
     &["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"];
+
+/// Android, GMS, FCM, NTP, captive-portal, and ColorOS domains excluded from Fake-IP mapping.
+/// Note: Mihomo requires `*` and `+` wildcards to occupy an entire dot-separated DNS label.
+pub(super) const DEFAULT_FAKE_IP_FILTER: &[&str] = &[
+    "*.lan",
+    "*.local",
+    "time.*.com",
+    "+.pool.ntp.org",
+    "+.msftconnecttest.com",
+    "+.msftncsi.com",
+    "connectivitycheck.gstatic.com",
+    "+.mtalk.google.com",
+    "alt1-mtalk.google.com",
+    "alt2-mtalk.google.com",
+    "alt3-mtalk.google.com",
+    "alt4-mtalk.google.com",
+    "alt5-mtalk.google.com",
+    "alt6-mtalk.google.com",
+    "alt7-mtalk.google.com",
+    "alt8-mtalk.google.com",
+    "+.oppomobile.com",
+    "+.svr.oplus.com",
+    "stun.*.*",
+    "localhost.ptlogin2.qq.com",
+];
 
 fn is_android_system_resolver(entry: &Value) -> bool {
     entry
@@ -47,6 +76,47 @@ fn sanitize_dns_list(
     }
 }
 
+fn apply_fake_ip_fields(dns: &mut Mapping, synthesis: &ProxySynthesisOptions) {
+    if synthesis.dns_enhanced_mode != DnsEnhancedMode::FakeIp {
+        dns.remove(ykey("fake-ip-range"));
+        dns.remove(ykey("fake-ip-range6"));
+        return;
+    }
+
+    if !dns.contains_key(ykey("fake-ip-range")) {
+        dns.insert(ykey("fake-ip-range"), ystr(&synthesis.fake_ip_range));
+    }
+    if synthesis.ipv6 {
+        if !dns.contains_key(ykey("fake-ip-range6")) {
+            dns.insert(ykey("fake-ip-range6"), ystr(&synthesis.fake_ip_range6));
+        }
+    } else {
+        dns.remove(ykey("fake-ip-range6"));
+    }
+
+    merge_fake_ip_filter(dns);
+}
+
+fn merge_fake_ip_filter(dns: &mut Mapping) {
+    let key = ykey("fake-ip-filter");
+    let mut merged: Vec<Value> = dns
+        .get(&key)
+        .and_then(Value::as_sequence)
+        .cloned()
+        .unwrap_or_default();
+
+    for entry in DEFAULT_FAKE_IP_FILTER {
+        let already_present = merged
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|existing| existing.eq_ignore_ascii_case(entry));
+        if !already_present {
+            merged.push(ystr(entry));
+        }
+    }
+    dns.insert(key, Value::Sequence(merged));
+}
+
 pub(super) fn apply_dns_block(root: &mut Mapping, synthesis: &ProxySynthesisOptions) {
     let dns_key = ykey("dns");
     let has_enabled_dns = root
@@ -64,35 +134,29 @@ pub(super) fn apply_dns_block(root: &mut Mapping, synthesis: &ProxySynthesisOpti
             ykey("enhanced-mode"),
             ystr(synthesis.dns_enhanced_mode.as_mihomo_str()),
         );
-        if synthesis.dns_enhanced_mode == DnsEnhancedMode::FakeIp
-            && !existing_dns.contains_key(ykey("fake-ip-range"))
-        {
-            existing_dns.insert(ykey("fake-ip-range"), ystr(&synthesis.fake_ip_range));
-        }
+        existing_dns.insert(ykey("respect-rules"), Value::Bool(true));
+        apply_fake_ip_fields(existing_dns, synthesis);
+
         sanitize_dns_list(
             existing_dns,
             "default-nameserver",
             Some(&synthesis.default_nameservers),
             true,
         );
+        // `respect-rules: true` requires `proxy-server-nameserver` to avoid resolution loops.
+        sanitize_dns_list(
+            existing_dns,
+            "proxy-server-nameserver",
+            Some(&synthesis.default_nameservers),
+            true,
+        );
         sanitize_dns_list(
             existing_dns,
             "nameserver",
-            Some(&synthesis.default_nameservers),
-            false,
+            Some(&synthesis.domestic_doh_nameservers),
+            true,
         );
         sanitize_dns_list(existing_dns, "fallback", None, false);
-
-        // Preserve subscription-defined `nameserver-policy` for proxy server hostnames;
-        // only inject `proxy-server-nameserver` if the subscription defines neither.
-        if !existing_dns.contains_key(ykey("proxy-server-nameserver"))
-            && !existing_dns.contains_key(ykey("nameserver-policy"))
-        {
-            existing_dns.insert(
-                ykey("proxy-server-nameserver"),
-                ystr_seq(&synthesis.default_nameservers),
-            );
-        }
         return;
     }
 
@@ -104,9 +168,9 @@ pub(super) fn apply_dns_block(root: &mut Mapping, synthesis: &ProxySynthesisOpti
         ykey("enhanced-mode"),
         ystr(synthesis.dns_enhanced_mode.as_mihomo_str()),
     );
-    if synthesis.dns_enhanced_mode == DnsEnhancedMode::FakeIp {
-        dns.insert(ykey("fake-ip-range"), ystr(&synthesis.fake_ip_range));
-    }
+    dns.insert(ykey("respect-rules"), Value::Bool(true));
+    apply_fake_ip_fields(&mut dns, synthesis);
+
     dns.insert(
         ykey("default-nameserver"),
         ystr_seq(&synthesis.default_nameservers),
@@ -115,8 +179,19 @@ pub(super) fn apply_dns_block(root: &mut Mapping, synthesis: &ProxySynthesisOpti
         ykey("proxy-server-nameserver"),
         ystr_seq(&synthesis.default_nameservers),
     );
-    dns.insert(ykey("nameserver"), ystr_seq(&synthesis.default_nameservers));
+    dns.insert(
+        ykey("nameserver"),
+        ystr_seq(&synthesis.domestic_doh_nameservers),
+    );
     dns.insert(ykey("fallback"), ystr_seq(&synthesis.fallback_nameservers));
+
+    let mut ns_policy = Mapping::new();
+    ns_policy.insert(
+        ykey("geosite:cn,private"),
+        ystr_seq(&synthesis.domestic_doh_nameservers),
+    );
+    dns.insert(ykey("nameserver-policy"), Value::Mapping(ns_policy));
+
     let mut fallback_filter = Mapping::new();
     fallback_filter.insert(ykey("geoip"), Value::Bool(true));
     fallback_filter.insert(ykey("geoip-code"), ystr("CN"));

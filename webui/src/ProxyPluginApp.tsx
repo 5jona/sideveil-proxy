@@ -1,6 +1,6 @@
 /**
  * SideVeil Proxy drawer application shell providing theme synchronization, toast notifications,
- * bridge transport, and tab navigation (`nodes`, `subscriptions`, `settings`).
+ * bridge transport, and 4-tab navigation (`nodes`, `activity`, `subscriptions`, `settings`).
  */
 
 import type { BridgeOptions } from '@gojona/bridge';
@@ -22,8 +22,9 @@ import {
   ThemeProvider,
   ToastProvider,
 } from '@gojona/ui';
-import { Globe, Network, Rss, Settings2, X } from 'lucide-react';
+import { Activity, Globe, Network, Rss, Settings2, X } from 'lucide-react';
 import { useMemo } from 'react';
+import { ActivityTab } from './components/ActivityTab.tsx';
 import { NodesTab } from './components/NodesTab.tsx';
 import { SettingsTab } from './components/SettingsTab.tsx';
 import { StatusBarCard } from './components/StatusBarCard.tsx';
@@ -33,7 +34,7 @@ import { createMockProxyHandlers } from './mockProxyBridge.ts';
 import { useProxyController } from './useProxyController.ts';
 import { useSyncedTheme } from './useSyncedTheme.ts';
 
-const PROXY_TAB_ORDER = ['nodes', 'subscriptions', 'settings'] as const;
+const PROXY_TAB_ORDER = ['nodes', 'activity', 'subscriptions', 'settings'] as const;
 
 function ProxyWorkbench() {
   const { isNativeHost } = useSyncedTheme();
@@ -46,12 +47,13 @@ function ProxyWorkbench() {
     <div
       className={cn(
         'flex w-full flex-col',
-        isNativeHost ? 'h-dvh overflow-hidden' : 'mx-auto min-h-dvh max-w-[340px] p-2',
+        isNativeHost ? 'h-dvh overflow-hidden' : 'mx-auto min-h-dvh max-w-[344px] p-2',
       )}
     >
       <AppShell
         variant="drawer"
         title="代理控制"
+        bodyClassName="flex flex-col"
         className={
           isNativeHost
             ? 'h-full min-h-0 flex-1'
@@ -78,42 +80,57 @@ function ProxyWorkbench() {
           </div>
         }
       >
-        <div className="flex flex-col gap-2.5">
-          <StatusBarCard
-            status={ctrl.status}
-            activeSubscriptionName={ctrl.activeSubscriptionName}
-            hasSubscription={ctrl.hasSubscription}
-            busy={ctrl.busy}
-            onToggleEnabled={ctrl.handleToggleEnabled}
-            onChangeProxyMode={ctrl.handleChangeProxyMode}
-          />
+        <div className="flex w-full grow shrink-0 flex-col gap-2.5">
+          <div className="shrink-0">
+            <StatusBarCard
+              status={ctrl.status}
+              activeSubscriptionName={ctrl.activeSubscriptionName}
+              hasSubscription={ctrl.hasSubscription}
+              busy={ctrl.busy}
+              traffic={ctrl.traffic}
+              closingConnections={ctrl.closingConnections}
+              foregroundPackage={ctrl.foregroundPackage}
+              appRouting={ctrl.settings.appRouting}
+              savingAppRouting={ctrl.savingAppRouting}
+              onToggleEnabled={ctrl.handleToggleEnabled}
+              onChangeProxyMode={ctrl.handleChangeProxyMode}
+              onCloseConnections={ctrl.handleCloseConnections}
+              onToggleAppPackage={ctrl.handleToggleAppPackage}
+            />
+          </div>
 
           <Tabs
+            className="flex flex-1 shrink-0 flex-col"
             value={ctrl.activeTab}
             onValueChange={ctrl.handleChangeTab}
             tabOrder={PROXY_TAB_ORDER}
           >
-            <TabsList aria-label="代理控制功能页签">
-              <TabsTrigger value="nodes">
+            <TabsList className="shrink-0" aria-label="代理控制功能页签">
+              <TabsTrigger value="nodes" className="gap-1 px-2">
                 <Network className="size-3.5" />
                 <span>节点</span>
               </TabsTrigger>
-              <TabsTrigger value="subscriptions">
+              <TabsTrigger value="activity" className="gap-1 px-2">
+                <Activity className="size-3.5" />
+                <span>连接</span>
+              </TabsTrigger>
+              <TabsTrigger value="subscriptions" className="gap-1 px-2">
                 <Rss className="size-3.5" />
                 <span>订阅</span>
               </TabsTrigger>
-              <TabsTrigger value="settings">
+              <TabsTrigger value="settings" className="gap-1 px-2">
                 <Settings2 className="size-3.5" />
                 <span>设置</span>
               </TabsTrigger>
             </TabsList>
 
-            <TabsContent value="nodes" className="mt-2.5">
+            <TabsContent value="nodes" className="mt-2.5 flex-1 shrink-0">
               <NodesTab
                 groups={ctrl.groups}
                 hasSubscription={ctrl.hasSubscription}
                 running={ctrl.status.running}
                 live={ctrl.nodesLive}
+                proxyMode={ctrl.status.proxyMode}
                 busy={ctrl.busy}
                 selectedGroupName={ctrl.selectedGroupName}
                 sortByDelay={ctrl.sortByDelay}
@@ -130,15 +147,33 @@ function ProxyWorkbench() {
               />
             </TabsContent>
 
-            <TabsContent value="subscriptions" className="mt-2.5">
+            <TabsContent value="activity" className="mt-2.5 flex-1 shrink-0">
+              <ActivityTab
+                running={ctrl.status.running}
+                diagnostics={ctrl.diagnostics}
+                runningDiagnostics={ctrl.runningDiagnostics}
+                connections={ctrl.connections}
+                connectionsLoading={ctrl.connectionsLoading}
+                connectionSearch={ctrl.connectionSearch}
+                closingConnections={ctrl.closingConnections}
+                onRunDiagnostics={ctrl.handleRunDiagnostics}
+                onChangeConnectionSearch={ctrl.setConnectionSearch}
+                onRefreshConnections={ctrl.handleRefreshConnections}
+                onCloseConnections={ctrl.handleCloseConnections}
+              />
+            </TabsContent>
+
+            <TabsContent value="subscriptions" className="mt-2.5 flex-1 shrink-0">
               <SubscriptionsTab
                 subscriptions={ctrl.subscriptions}
                 activeId={ctrl.status.activeSubscriptionId ?? null}
                 autoUpdateHours={ctrl.status.autoUpdateHours}
                 refreshingId={ctrl.refreshingSubId}
+                updatingId={ctrl.updatingSubId}
                 importing={ctrl.importingSub}
                 openImportSignal={ctrl.openImportSignal}
                 onImportSubscription={ctrl.handleImportSubscription}
+                onUpdateSubscription={ctrl.handleUpdateSubscription}
                 onSelectSubscription={ctrl.handleSelectSubscription}
                 onRefreshSubscription={ctrl.handleRefreshSubscription}
                 onDeleteSubscription={ctrl.handleDeleteSubscription}
@@ -146,18 +181,20 @@ function ProxyWorkbench() {
               />
             </TabsContent>
 
-            <TabsContent value="settings" className="mt-2.5">
+            <TabsContent value="settings" className="mt-2.5 flex-1 shrink-0">
               <SettingsTab
                 status={ctrl.status}
                 settings={ctrl.settings}
                 busy={ctrl.busy}
                 savingAdvanced={ctrl.savingAdvanced}
                 savingSmartToggle={ctrl.savingSmartToggle}
+                savingAppRouting={ctrl.savingAppRouting}
                 evaluatingSmart={ctrl.evaluatingSmart}
                 onChangeRoutingMode={ctrl.handleChangeRoutingMode}
                 onUpdateAdvancedConfig={ctrl.handleUpdateAdvancedConfig}
                 onUpdateSmartToggle={ctrl.handleUpdateSmartToggle}
                 onEvaluateSmartToggle={ctrl.handleEvaluateSmartToggle}
+                onSetAppRouting={ctrl.handleSetAppRouting}
                 onRollbackNetwork={ctrl.handleRollbackNetwork}
               />
             </TabsContent>

@@ -58,6 +58,32 @@
       ],
       "description": "Mihomo runtime logging verbosity."
     },
+    "QuicMode": {
+      "type": "string",
+      "enum": [
+        "reject",
+        "allow"
+      ],
+      "description": "Outbound QUIC (udp/443) handling policy for fast HTTP/2 TCP fallback."
+    },
+    "AppRoutingMode": {
+      "type": "string",
+      "enum": [
+        "off",
+        "bypass",
+        "allowlist"
+      ],
+      "description": "Per-application split-tunneling enforcement mode."
+    },
+    "DiagnosticStatus": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "warn",
+        "fail"
+      ],
+      "description": "Status severity for a connectivity diagnostic check."
+    },
     "SmartNetworkEnv": {
       "type": "string",
       "enum": [
@@ -400,12 +426,55 @@
               "type": "null"
             }
           ]
+        },
+        "activate": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
         "name"
       ]
+    },
+    "UpdateSubscriptionParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "description": "Rename or update the remote URL of an existing subscription."
     },
     "SubscriptionImportResponse": {
       "type": "object",
@@ -639,6 +708,225 @@
         "delays"
       ]
     },
+    "CloseConnectionsResponse": {
+      "type": "object",
+      "properties": {
+        "closed": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "closed"
+      ],
+      "description": "Outcome of closing active Mihomo connections."
+    },
+    "ProxyTrafficResponse": {
+      "type": "object",
+      "properties": {
+        "upBps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "downBps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "upTotal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "downTotal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "activeConnections": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "upBps",
+        "downBps",
+        "upTotal",
+        "downTotal",
+        "activeConnections"
+      ],
+      "description": "Live throughput and connection count snapshot from Mihomo."
+    },
+    "ProxyConnectionItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "network": {
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "chains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "upload": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "download": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "start": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "host",
+        "network",
+        "rule",
+        "chains",
+        "upload",
+        "download",
+        "start"
+      ],
+      "description": "Compact summary of an active Mihomo connection."
+    },
+    "ListConnectionsParams": {
+      "type": "object",
+      "properties": {
+        "search": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "Optional search and limit filter for active Mihomo connections."
+    },
+    "ListConnectionsResponse": {
+      "type": "object",
+      "properties": {
+        "uploadTotal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "downloadTotal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "connections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProxyConnectionItem"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "uploadTotal",
+        "downloadTotal",
+        "totalCount",
+        "connections"
+      ],
+      "description": "Summarized snapshot of active Mihomo connections."
+    },
+    "DiagnosticCheckItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/DiagnosticStatus"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "latencyMs": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "status",
+        "summary"
+      ],
+      "description": "Single structured connectivity or routing diagnostic check result."
+    },
+    "DiagnosticsResponse": {
+      "type": "object",
+      "properties": {
+        "checkedAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiagnosticCheckItem"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "checkedAtMs",
+        "items"
+      ],
+      "description": "Structured checklist of Android routing, DNS, geodata, and Google/FCM connectivity checks."
+    },
     "ProxyAdvancedConfig": {
       "type": "object",
       "properties": {
@@ -670,6 +958,9 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 65535
+        },
+        "quicMode": {
+          "$ref": "#/$defs/QuicMode"
         }
       },
       "additionalProperties": false,
@@ -682,9 +973,73 @@
         "sniffEnabled",
         "allowLan",
         "logLevel",
-        "mixedPort"
+        "mixedPort",
+        "quicMode"
       ],
       "description": "OpenClash-inspired Mihomo core configuration options."
+    },
+    "AppRoutingConfig": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/AppRoutingMode"
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "packages"
+      ],
+      "description": "Per-application split-tunneling configuration."
+    },
+    "SetAppRoutingParams": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/AppRoutingMode"
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "packages"
+      ],
+      "description": "Replace the per-app split-tunneling mode and package list."
+    },
+    "ToggleAppPackageParams": {
+      "type": "object",
+      "properties": {
+        "packageName": {
+          "type": "string"
+        },
+        "routed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "packageName"
+      ],
+      "description": "Toggle or explicitly set whether an Android package is routed through the proxy."
     },
     "SmartToggleConfig": {
       "type": "object",
@@ -772,15 +1127,19 @@
         },
         "smartState": {
           "$ref": "#/$defs/SmartToggleRuntimeState"
+        },
+        "appRouting": {
+          "$ref": "#/$defs/AppRoutingConfig"
         }
       },
       "additionalProperties": false,
       "required": [
         "advanced",
         "smartToggle",
-        "smartState"
+        "smartState",
+        "appRouting"
       ],
-      "description": "Combined advanced proxy settings and smart auto-toggle snapshot."
+      "description": "Combined advanced proxy settings, per-app split-tunneling, and smart auto-toggle snapshot."
     },
     "UpdateAdvancedConfigParams": {
       "type": "object",
@@ -871,6 +1230,16 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "quicMode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuicMode"
             },
             {
               "type": "null"

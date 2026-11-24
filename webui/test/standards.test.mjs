@@ -32,26 +32,38 @@ function walkFiles(dir, extensions, out = []) {
   return out;
 }
 
-test('plugin/manifest.json aligns 100% with webui/src/manifest.ts', () => {
+test('plugin/manifest.json aligns 100% with SideVeil v1 schema and webui/src/manifest.ts', () => {
   const manifestPath = path.join(REPO_ROOT, 'plugin/manifest.json');
   assert.ok(fs.existsSync(manifestPath), `Missing manifest: ${manifestPath}`);
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
+  assert.equal(manifest.schemaVersion, 1);
+  assert.equal(manifest.apiVersion, 1);
+  assert.equal(manifest.schemaVersion, PROXY_PLUGIN_MANIFEST.schemaVersion);
+  assert.equal(manifest.apiVersion, PROXY_PLUGIN_MANIFEST.apiVersion);
+  assert.equal(manifest.minHostVersion, PROXY_PLUGIN_MANIFEST.minHostVersion);
   assert.equal(manifest.id, PROXY_PLUGIN_MANIFEST.id);
   assert.equal(manifest.name, PROXY_PLUGIN_MANIFEST.name);
   assert.equal(manifest.version, PROXY_PLUGIN_MANIFEST.version);
+  assert.equal(manifest.description, PROXY_PLUGIN_MANIFEST.description);
   assert.equal(manifest.icon, PROXY_PLUGIN_MANIFEST.icon);
+  assert.equal(manifest.defaultEnabled, PROXY_PLUGIN_MANIFEST.defaultEnabled);
   assert.equal(manifest.entry, PROXY_PLUGIN_MANIFEST.entry);
   assert.equal(manifest.backend, PROXY_PLUGIN_MANIFEST.backend);
+  assert.deepEqual(manifest.capabilities, ['haptics', 'toast', 'clipboard', 'network-context']);
   assert.deepEqual(manifest.capabilities, PROXY_PLUGIN_MANIFEST.capabilities);
   assert.deepEqual(manifest.triggers, PROXY_PLUGIN_MANIFEST.triggers);
   assert.deepEqual(manifest.surface, PROXY_PLUGIN_MANIFEST.surface);
   assert.deepEqual(manifest, PROXY_PLUGIN_MANIFEST);
 });
 
-test('all source files under webui/src and daemon/crates stay within the 400-line hard limit', () => {
-  const roots = [path.join(WEBUI_ROOT, 'src'), path.join(REPO_ROOT, 'daemon/crates')];
-  const extensions = ['.ts', '.tsx', '.css', '.rs'];
+test('all source and test files under webui/src, webui/test, and daemon/crates stay within 400 lines', () => {
+  const roots = [
+    path.join(WEBUI_ROOT, 'src'),
+    path.join(WEBUI_ROOT, 'test'),
+    path.join(REPO_ROOT, 'daemon/crates'),
+  ];
+  const extensions = ['.ts', '.tsx', '.mjs', '.css', '.rs'];
   const violations = [];
 
   for (const root of roots) {
@@ -66,7 +78,7 @@ test('all source files under webui/src and daemon/crates stay within the 400-lin
   assert.deepEqual(
     violations,
     [],
-    `Source files exceeding 400-line hard limit:\n${violations.join('\n')}`,
+    `Source/test files exceeding 400-line hard limit:\n${violations.join('\n')}`,
   );
 });
 

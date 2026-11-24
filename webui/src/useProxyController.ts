@@ -1,9 +1,9 @@
 /**
  * Root drawer state controller coordinating RPC invokers, push-event listeners,
- * generation-guarded refreshes, and ref-counted busy tracking.
+ * visibility-gated telemetry, foreground app scope, and ref-counted busy tracking.
  */
 
-import { type PluginBackendState, useHaptics } from '@gojona/sideveil-sdk';
+import { type PluginBackendState, useHaptics, useScopeChanged } from '@gojona/sideveil-sdk';
 import { useToast } from '@gojona/ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatProxyError } from './errors.ts';
@@ -21,6 +21,7 @@ import { useProxyNodeActions } from './useProxyNodeActions.ts';
 import { useProxyRpc, useTypedProxyEvent } from './useProxyRpc.ts';
 import { useProxySettingsActions } from './useProxySettingsActions.ts';
 import { useProxySubscriptionActions } from './useProxySubscriptionActions.ts';
+import { useProxyTelemetry } from './useProxyTelemetry.ts';
 
 const INITIAL_STATUS: ProxyStatusResponse = {
   running: false,
@@ -42,6 +43,7 @@ type StatusToastSpec =
 export function useProxyController(isNativeHost: boolean, backendState: PluginBackendState) {
   const { trigger: triggerHaptic } = useHaptics();
   const { pushToast } = useToast();
+  const scope = useScopeChanged();
   const rpc = useProxyRpc();
 
   const [status, setStatus] = useState<ProxyStatusResponse>(INITIAL_STATUS);
@@ -56,6 +58,9 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
   const groupsEpochRef = useRef(0);
   const statusRef = useRef(status);
   statusRef.current = status;
+
+  const backendOnline = !isNativeHost || backendState === 'online';
+  const foregroundPackage = scope.foregroundPackage.trim() || null;
 
   useEffect(
     () => () => {
@@ -105,6 +110,21 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
     updateAdvancedConfig: rpc.updateAdvancedConfig,
     updateSmartToggle: rpc.updateSmartToggle,
     evaluateSmartToggle: rpc.evaluateSmartToggle,
+    setAppRouting: rpc.setAppRouting,
+    toggleAppPackage: rpc.toggleAppPackage,
+  });
+
+  const telemetry = useProxyTelemetry({
+    mountedRef,
+    running: status.running,
+    backendOnline,
+    activeTab,
+    triggerHaptic,
+    pushToast,
+    getTraffic: rpc.getTraffic,
+    listConnections: rpc.listConnections,
+    closeConnections: rpc.closeConnections,
+    runDiagnostics: rpc.runDiagnostics,
   });
 
   const refreshAll = useCallback(
@@ -128,13 +148,16 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
         applySubListRef.current(subRes, statusUnchanged);
         if (groupsEpochRef.current === groupsEpochAtStart) {
           nodes.applyNodesList(nodesRes, statusRes?.activeSubscriptionId ?? subRes?.activeId);
+          if (statusRes?.proxyMode === 'global') {
+            nodes.selectGlobalGroupIfPresent(nodesRes?.groups);
+          }
         }
         settingsActions.applySettings(settingsRes);
       } catch (err) {
         if (!silent) throw err;
       }
     },
-    [nodes.applyNodesList, rpc, settingsActions.applySettings],
+    [nodes.applyNodesList, nodes.selectGlobalGroupIfPresent, rpc, settingsActions.applySettings],
   );
 
   const subs = useProxySubscriptionActions({
@@ -145,6 +168,7 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
     patchActiveSubscriptionId,
     refreshAll,
     importSubscription: rpc.importSubscription,
+    updateSubscription: rpc.updateSubscription,
     selectSubscription: rpc.selectSubscription,
     refreshSubscription: rpc.refreshSubscription,
     deleteSubscription: rpc.deleteSubscription,
@@ -160,12 +184,18 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
     if (!mountedRef.current || !payload || typeof payload !== 'object') return;
     commitStatus(payload);
     if (!payload.running) nodes.setNodesLive(false);
+    if (payload.proxyMode === 'global') {
+      nodes.selectGlobalGroupIfPresent();
+    }
   });
 
   useTypedProxyEvent(PROXY_EVENTS.GROUPS_UPDATED, (payload) => {
     if (!mountedRef.current) return;
     groupsEpochRef.current += 1;
     nodes.applyNodesList(payload);
+    if (statusRef.current.proxyMode === 'global') {
+      nodes.selectGlobalGroupIfPresent(payload?.groups);
+    }
   });
 
   const activeSubscriptionName = useMemo(
@@ -179,6 +209,7 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
       trackBusy: boolean,
       task: () => Promise<ProxyStatusResponse>,
       successToast?: StatusToastSpec,
+      onCommitted?: (res: ProxyStatusResponse) => void,
     ) => {
       void triggerHaptic(haptic);
       if (trackBusy) {
@@ -191,6 +222,7 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
           if (res) {
             commitStatus(res);
             if (!res.running) nodes.setNodesLive(false);
+            onCommitted?.(res);
           }
           if (successToast && res) {
             const toast =
@@ -199,10 +231,14 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
                 : { message: successToast, tone: 'success' as const };
             pushToast(toast.message, toast.tone);
           }
-          // The native daemon broadcasts GROUPS_UPDATED automatically; only poll in mock preview.
           if (!isNativeHost) {
             const mockNodes = await rpc.listNodes();
-            if (mountedRef.current) nodes.applyNodesList(mockNodes);
+            if (mountedRef.current) {
+              nodes.applyNodesList(mockNodes);
+              if (res?.proxyMode === 'global') {
+                nodes.selectGlobalGroupIfPresent(mockNodes?.groups);
+              }
+            }
           }
         })
         .catch((err) => {
@@ -241,10 +277,23 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
     },
     [triggerHaptic],
   );
+
   const handleChangeProxyMode = useCallback(
-    (mode: ProxyMode) => runStatusMutation('tick', false, () => rpc.setMode({ mode })),
-    [rpc, runStatusMutation],
+    (mode: ProxyMode) =>
+      runStatusMutation(
+        'tick',
+        false,
+        () => rpc.setMode({ mode }),
+        undefined,
+        (res) => {
+          if (res.proxyMode === 'global') {
+            nodes.selectGlobalGroupIfPresent();
+          }
+        },
+      ),
+    [nodes, rpc, runStatusMutation],
   );
+
   const handleChangeRoutingMode = useCallback(
     (routingMode: RoutingMode) => {
       const msg = routingMode === 'tun' ? '已切换至 TUN 透明接管' : '已切换至本地代理端口';
@@ -252,27 +301,33 @@ export function useProxyController(isNativeHost: boolean, backendState: PluginBa
     },
     [rpc, runStatusMutation],
   );
+
   const handleChangeAutoUpdate = useCallback(
     (hours: number) => runStatusMutation('tick', false, () => rpc.setAutoUpdate({ hours })),
     [rpc, runStatusMutation],
   );
+
   const handleRollbackNetwork = useCallback(() => {
     runStatusMutation('heavy', true, () => rpc.rollbackNetwork(), '已停止代理并恢复宿主机网络');
   }, [rpc, runStatusMutation]);
+
   const handleGoToImport = useCallback(() => {
     void triggerHaptic('tick');
     setActiveTab('subscriptions');
     setOpenImportSignal((prev) => prev + 1);
   }, [triggerHaptic]);
+
   const handleStartProxy = useCallback(() => handleToggleEnabled(true), [handleToggleEnabled]);
 
   return {
     ...nodes,
     ...subs,
     ...settingsActions,
+    ...telemetry,
     status,
     hasSubscription: status.activeSubscriptionId != null,
     activeSubscriptionName,
+    foregroundPackage,
     activeTab,
     openImportSignal,
     busy,

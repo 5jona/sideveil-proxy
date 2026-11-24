@@ -32,6 +32,23 @@ pub enum CoreLogLevel {
     Debug,
 }
 
+/// Outbound QUIC (udp/443) handling policy for fast HTTP/2 TCP fallback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QuicMode {
+    Reject,
+    Allow,
+}
+
+/// Per-application split-tunneling enforcement mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppRoutingMode {
+    Off,
+    Bypass,
+    Allowlist,
+}
+
 /// Detected network environment for OpenClash-aware smart proxy auto-toggle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,6 +72,36 @@ pub struct ProxyAdvancedConfig {
     pub allow_lan: bool,
     pub log_level: CoreLogLevel,
     pub mixed_port: u16,
+    #[serde(default)]
+    pub quic_mode: QuicMode,
+}
+
+/// Per-application split-tunneling configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppRoutingConfig {
+    #[serde(default)]
+    pub mode: AppRoutingMode,
+    #[serde(default)]
+    pub packages: Vec<String>,
+}
+
+/// Replace the per-app split-tunneling mode and package list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAppRoutingParams {
+    pub mode: AppRoutingMode,
+    pub packages: Vec<String>,
+}
+
+/// Toggle or explicitly set whether an Android package is routed through the proxy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToggleAppPackageParams {
+    pub package_name: String,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routed: Option<bool>,
 }
 
 /// OpenClash-aware smart proxy auto-toggle preferences.
@@ -83,13 +130,15 @@ pub struct SmartToggleRuntimeState {
     pub reason: Option<String>,
 }
 
-/// Combined advanced proxy settings and smart auto-toggle snapshot.
+/// Combined advanced proxy settings, per-app split-tunneling, and smart auto-toggle snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxySettingsResponse {
     pub advanced: ProxyAdvancedConfig,
     pub smart_toggle: SmartToggleConfig,
     pub smart_state: SmartToggleRuntimeState,
+    #[serde(default)]
+    pub app_routing: AppRoutingConfig,
 }
 
 /// Partial or full update payload for ProxyAdvancedConfig.
@@ -123,6 +172,9 @@ pub struct UpdateAdvancedConfigParams {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mixed_port: Option<u16>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quic_mode: Option<QuicMode>,
 }
 
 /// Partial or full update payload for SmartToggleConfig.

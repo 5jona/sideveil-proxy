@@ -1,10 +1,12 @@
 /**
- * Pure formatting and semantic tone helpers for byte quotas, expiration dates, and node latency.
+ * Pure formatting and semantic tone helpers for byte quotas, live throughput,
+ * expiration countdowns, and node latency.
  */
 
 import type { DelayBadgeTone } from './types.ts';
 
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
+const SECONDS_PER_DAY = 86_400;
 
 /**
  * Formats a byte count into a human-readable string (e.g. `15.5 MB` or `128 GB`).
@@ -27,6 +29,13 @@ export function formatBytes(bytes: number): string {
 }
 
 /**
+ * Formats a throughput rate in bytes per second (e.g. `12.4 KB/s` or `1.2 MB/s`).
+ */
+export function formatSpeed(bps: number): string {
+  return `${formatBytes(bps)}/s`;
+}
+
+/**
  * Formats an optional Unix epoch timestamp (in seconds) as `YYYY-MM-DD`, or `长期有效` when absent.
  */
 export function formatExpireDate(epochSecs?: number | null): string {
@@ -34,6 +43,28 @@ export function formatExpireDate(epochSecs?: number | null): string {
     return '长期有效';
   }
   return new Date(epochSecs * 1000).toISOString().slice(0, 10);
+}
+
+/**
+ * Computes a concise Chinese expiration countdown label (e.g. `剩余 12 天`, `不足 1 天`, `已到期`),
+ * returning `null` when the subscription has no expiration timestamp.
+ */
+export function formatExpireCountdown(
+  epochSecs?: number | null,
+  nowMs: number = Date.now(),
+): string | null {
+  if (epochSecs == null || !Number.isFinite(epochSecs) || epochSecs <= 0) {
+    return null;
+  }
+  const diffSecs = epochSecs - Math.floor(nowMs / 1000);
+  if (diffSecs <= 0) {
+    return '已到期';
+  }
+  const days = Math.floor(diffSecs / SECONDS_PER_DAY);
+  if (days < 1) {
+    return '不足 1 天';
+  }
+  return `剩余 ${days} 天`;
 }
 
 /**

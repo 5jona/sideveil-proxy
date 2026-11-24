@@ -25,6 +25,12 @@ if [ -f "$MODPATH/bin/mihomo" ]; then
     set_perm "$MODPATH/bin/mihomo" 0 0 0755
 fi
 
+if [ -d "$MODPATH/geodata" ]; then
+    chown -R 0:0 "$MODPATH/geodata"
+    chmod 0755 "$MODPATH/geodata"
+    find "$MODPATH/geodata" -type f -exec chmod 0644 {} +
+fi
+
 PLUGIN_TARGET="/data/system/sideveil/plugins/sideveil.proxy"
 DATA_TARGET="/data/system/sideveil/data/sideveil.proxy"
 
@@ -43,6 +49,10 @@ if [ -d "$MODPATH/plugin" ]; then
     find "$PLUGIN_TARGET" -type d -exec chmod 0755 {} +
     find "$PLUGIN_TARGET" -type f -exec chmod 0644 {} +
     ui_print "- Installed plugin files to ${PLUGIN_TARGET}"
+fi
+
+if [ -x /data/adb/modules/sideveil/bin/sideveil-ctl ]; then
+    /data/adb/modules/sideveil/bin/sideveil-ctl plugins grant sideveil.proxy --all-pending >/dev/null 2>&1 || true
 fi
 
 ui_print "- SideVeil Proxy installation completed successfully."

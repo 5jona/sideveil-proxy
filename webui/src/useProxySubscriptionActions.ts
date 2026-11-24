@@ -1,5 +1,5 @@
 /**
- * Subscription profile state and CRUD action handlers (`import`, `select`, `refresh`, `delete`).
+ * Subscription profile state and CRUD action handlers (`import`, `update`, `select`, `refresh`, `delete`).
  */
 
 import { type RefObject, useCallback, useState } from 'react';
@@ -12,6 +12,7 @@ import type {
   SubscriptionListResponse,
   SubscriptionRefreshResponse,
   SubscriptionSummary,
+  UpdateSubscriptionParams,
 } from './types.ts';
 
 /** Dependencies injected into {@link useProxySubscriptionActions}. */
@@ -23,13 +24,14 @@ export interface SubscriptionActionDeps {
   patchActiveSubscriptionId: (activeId: string | undefined) => void;
   refreshAll: (silent?: boolean) => Promise<void>;
   importSubscription: (params: SubscriptionImportParams) => Promise<SubscriptionImportResponse>;
+  updateSubscription: (params: UpdateSubscriptionParams) => Promise<SubscriptionRefreshResponse>;
   selectSubscription: (params: SubscriptionIdParams) => Promise<ProxyStatusResponse>;
   refreshSubscription: (params: SubscriptionIdParams) => Promise<SubscriptionRefreshResponse>;
   deleteSubscription: (params: SubscriptionIdParams) => Promise<SubscriptionListResponse>;
 }
 
 /**
- * Manages stored subscription summaries, import/refresh loading flags, and subscription CRUD RPCs.
+ * Manages stored subscription summaries, import/update/refresh loading flags, and CRUD RPCs.
  */
 export function useProxySubscriptionActions({
   mountedRef,
@@ -39,12 +41,14 @@ export function useProxySubscriptionActions({
   patchActiveSubscriptionId,
   refreshAll,
   importSubscription,
+  updateSubscription,
   selectSubscription,
   refreshSubscription,
   deleteSubscription,
 }: SubscriptionActionDeps) {
   const [subscriptions, setSubscriptions] = useState<SubscriptionSummary[]>([]);
   const [refreshingSubId, setRefreshingSubId] = useState<string | null>(null);
+  const [updatingSubId, setUpdatingSubId] = useState<string | null>(null);
   const [importingSub, setImportingSub] = useState(false);
 
   const applySubscriptionList = useCallback(
@@ -74,6 +78,28 @@ export function useProxySubscriptionActions({
       }
     },
     [importSubscription, mountedRef, pushToast, refreshAll, triggerHaptic],
+  );
+
+  const handleUpdateSubscription = useCallback(
+    async (params: UpdateSubscriptionParams) => {
+      void triggerHaptic('click');
+      setUpdatingSubId(params.id);
+      try {
+        const res = await updateSubscription(params);
+        await refreshAll();
+        if (mountedRef.current) {
+          pushToast(`已保存订阅「${res.subscription.name}」`, 'success');
+        }
+      } catch (err) {
+        if (mountedRef.current) pushToast(formatProxyError(err), 'danger');
+        throw err;
+      } finally {
+        if (mountedRef.current) {
+          setUpdatingSubId((prev) => (prev === params.id ? null : prev));
+        }
+      }
+    },
+    [mountedRef, pushToast, refreshAll, triggerHaptic, updateSubscription],
   );
 
   const handleSelectSubscription = useCallback(
@@ -132,9 +158,11 @@ export function useProxySubscriptionActions({
   return {
     subscriptions,
     refreshingSubId,
+    updatingSubId,
     importingSub,
     applySubscriptionList,
     handleImportSubscription,
+    handleUpdateSubscription,
     handleSelectSubscription,
     handleRefreshSubscription,
     handleDeleteSubscription,

@@ -1,9 +1,18 @@
 /**
- * Expandable subscription import card supporting remote ClashMeta URLs and raw YAML paste.
+ * Expandable subscription import card supporting remote URLs, raw Clash YAML,
+ * Base64 node lists (`ss/vmess/vless/trojan/hy2`), and one-tap clipboard paste.
  */
 
-import { Button, Card, Input, SegmentedControl, type SegmentedControlOption } from '@gojona/ui';
-import { ChevronDown, ChevronUp, Plus } from 'lucide-react';
+import { useClipboard } from '@gojona/sideveil-sdk';
+import {
+  Button,
+  Card,
+  Input,
+  SegmentedControl,
+  type SegmentedControlOption,
+  useToast,
+} from '@gojona/ui';
+import { ChevronDown, ChevronUp, ClipboardPaste, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatProxyError } from '../errors.ts';
 import type { SubscriptionImportParams } from '../types.ts';
@@ -12,7 +21,7 @@ type ImportMode = 'url' | 'yaml';
 
 const IMPORT_MODE_OPTIONS: readonly SegmentedControlOption<ImportMode>[] = [
   { value: 'url', label: '订阅链接' },
-  { value: 'yaml', label: '粘贴 YAML' },
+  { value: 'yaml', label: '粘贴配置 / Base64' },
 ];
 
 /** Props for {@link SubscriptionImportCard}. */
@@ -23,18 +32,22 @@ export interface SubscriptionImportCardProps {
 }
 
 /**
- * Collapsible 340dp drawer card for importing a ClashMeta subscription by remote URL or raw YAML.
+ * Collapsible 344dp drawer card for importing a subscription by remote URL, raw Clash YAML,
+ * or Base64 node URI list.
  */
 export function SubscriptionImportCard({
   importing,
   openImportSignal,
   onImportSubscription,
 }: SubscriptionImportCardProps) {
+  const clipboard = useClipboard();
+  const { pushToast } = useToast();
   const [panelOpen, setPanelOpen] = useState(false);
   const [importMode, setImportMode] = useState<ImportMode>('url');
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [rawYaml, setRawYaml] = useState('');
+  const [pasting, setPasting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -50,12 +63,37 @@ export function SubscriptionImportCard({
     trimmedName.length > 0 &&
     (importMode === 'url' ? trimmedUrl.length > 0 : trimmedYaml.length > 0);
 
+  const handlePasteClipboard = async () => {
+    if (pasting) return;
+    setPasting(true);
+    setImportError(null);
+    try {
+      const text = await clipboard.readText();
+      const cleaned = text?.trim() ?? '';
+      if (!cleaned) {
+        pushToast('剪贴板为空或无法读取', 'warning');
+        return;
+      }
+      if (importMode === 'url') {
+        setUrl(cleaned);
+      } else {
+        setRawYaml(cleaned);
+      }
+      pushToast('已从剪贴板粘贴内容', 'info');
+    } catch {
+      pushToast('读取剪贴板失败，请手动粘贴', 'warning');
+    } finally {
+      setPasting(false);
+    }
+  };
+
   const handleImportSubmit = async () => {
     if (!canImport || importing) return;
     setImportError(null);
     try {
       await onImportSubscription({
         name: trimmedName,
+        activate: true,
         ...(importMode === 'url' ? { url: trimmedUrl } : { rawYaml: trimmedYaml }),
       });
       setName('');
@@ -73,7 +111,7 @@ export function SubscriptionImportCard({
         <div className="min-w-0">
           <span className="text-xs font-semibold text-[var(--text-primary)]">导入订阅</span>
           <p className="text-[11px] text-[var(--text-secondary)]">
-            支持 ClashMeta 远程订阅或离线 YAML 配置
+            支持 Clash YAML 与 Base64 节点列表（ss / vmess / vless / trojan / hy2）
           </p>
         </div>
         <Button
@@ -99,6 +137,7 @@ export function SubscriptionImportCard({
             fullWidth
             ariaLabel="导入方式切换"
           />
+
           <Input
             placeholder="配置名称（如：主力线路）"
             value={name}
@@ -108,6 +147,25 @@ export function SubscriptionImportCard({
             }}
             aria-label="订阅名称"
           />
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-[var(--text-secondary)]">
+              {importMode === 'url'
+                ? '订阅链接（支持 Clash / Base64）'
+                : 'Clash YAML 或 Base64 节点列表'}
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={pasting || importing}
+              aria-label="从剪贴板一键粘贴订阅内容"
+              onClick={() => void handlePasteClipboard()}
+            >
+              <ClipboardPaste className="size-3" />
+              <span>{pasting ? '读取中...' : '一键粘贴'}</span>
+            </Button>
+          </div>
+
           {importMode === 'url' ? (
             <Input
               mono
@@ -122,21 +180,23 @@ export function SubscriptionImportCard({
           ) : (
             <textarea
               rows={4}
-              placeholder="粘贴包含 proxies 与 proxy-groups 的 ClashMeta YAML..."
+              placeholder="粘贴 Clash YAML 或 Base64 / 明文节点链接（ss:// vmess:// vless:// trojan:// hy2://）..."
               value={rawYaml}
               onChange={(e) => {
                 setRawYaml(e.target.value);
                 if (importError) setImportError(null);
               }}
-              aria-label="YAML 配置内容"
+              aria-label="YAML 或 Base64 节点列表内容"
               className="min-w-0 w-full rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--surface-card)] p-2.5 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:border-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
             />
           )}
+
           {importError ? (
             <p role="alert" className="text-[11px] leading-relaxed text-[var(--danger)]">
               {importError}
             </p>
           ) : null}
+
           <Button
             size="sm"
             variant="primary"
@@ -144,7 +204,7 @@ export function SubscriptionImportCard({
             onClick={() => void handleImportSubmit()}
           >
             <ChevronDown className="size-3.5" />
-            <span>{importing ? '正在解析并导入...' : '一键导入并启用'}</span>
+            <span>{importing ? '正在解析并导入...' : '导入并启用'}</span>
           </Button>
         </div>
       ) : null}

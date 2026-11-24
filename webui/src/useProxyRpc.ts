@@ -30,6 +30,10 @@ const PROXY_CLIENT_OPTIONS: TypedPluginClientOptions<ProxyRpcMethodMap> = {
     [PROXY_METHODS.PROXY_UPDATE_ADVANCED_CONFIG]: LONG_RPC_TIMEOUT_MS,
     [PROXY_METHODS.PROXY_UPDATE_SMART_TOGGLE]: LONG_RPC_TIMEOUT_MS,
     [PROXY_METHODS.PROXY_EVALUATE_SMART_TOGGLE]: LONG_RPC_TIMEOUT_MS,
+    [PROXY_METHODS.PROXY_SET_APP_ROUTING]: LONG_RPC_TIMEOUT_MS,
+    [PROXY_METHODS.PROXY_TOGGLE_APP_PACKAGE]: LONG_RPC_TIMEOUT_MS,
+    [PROXY_METHODS.PROXY_RUN_DIAGNOSTICS]: LONG_RPC_TIMEOUT_MS,
+    [PROXY_METHODS.PROXY_UPDATE_SUBSCRIPTION]: LONG_RPC_TIMEOUT_MS,
     [PROXY_METHODS.SUBSCRIPTION_IMPORT]: LONG_RPC_TIMEOUT_MS,
     [PROXY_METHODS.SUBSCRIPTION_REFRESH]: LONG_RPC_TIMEOUT_MS,
     [PROXY_METHODS.SUBSCRIPTION_SELECT]: LONG_RPC_TIMEOUT_MS,
@@ -39,8 +43,8 @@ const PROXY_CLIENT_OPTIONS: TypedPluginClientOptions<ProxyRpcMethodMap> = {
 
 /**
  * Zero-re-render typed JSON-RPC method invokers backed by {@link useTypedPluginClient} and
- * generated {@link ProxyRpcMethodMap}. Long-running lifecycle, subscription network I/O, and
- * group latency probes use a 25s per-method timeout.
+ * generated {@link ProxyRpcMethodMap}. Long-running lifecycle, diagnostics, subscription I/O,
+ * and group latency probes use a 25s per-method timeout.
  */
 export function useProxyRpc() {
   const client = useTypedPluginClient<ProxyRpcMethodMap, ProxyEventPayloadMap>(
@@ -64,6 +68,13 @@ export function useProxyRpc() {
       updateAdvancedConfig: bind(PROXY_METHODS.PROXY_UPDATE_ADVANCED_CONFIG),
       updateSmartToggle: bind(PROXY_METHODS.PROXY_UPDATE_SMART_TOGGLE),
       evaluateSmartToggle: bind(PROXY_METHODS.PROXY_EVALUATE_SMART_TOGGLE),
+      setAppRouting: bind(PROXY_METHODS.PROXY_SET_APP_ROUTING),
+      toggleAppPackage: bind(PROXY_METHODS.PROXY_TOGGLE_APP_PACKAGE),
+      closeConnections: bind(PROXY_METHODS.PROXY_CLOSE_CONNECTIONS),
+      getTraffic: bind(PROXY_METHODS.PROXY_GET_TRAFFIC),
+      listConnections: bind(PROXY_METHODS.PROXY_LIST_CONNECTIONS),
+      runDiagnostics: bind(PROXY_METHODS.PROXY_RUN_DIAGNOSTICS),
+      updateSubscription: bind(PROXY_METHODS.PROXY_UPDATE_SUBSCRIPTION),
       listSubscriptions: bind(PROXY_METHODS.SUBSCRIPTION_LIST),
       importSubscription: bind(PROXY_METHODS.SUBSCRIPTION_IMPORT),
       refreshSubscription: bind(PROXY_METHODS.SUBSCRIPTION_REFRESH),

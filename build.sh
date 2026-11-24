@@ -122,5 +122,14 @@ with zipfile.ZipFile(output_zip, "w", zipfile.ZIP_DEFLATED) as zf:
             arcname = os.path.relpath(full_path, script_dir).replace(os.sep, "/")
             write_file(zf, full_path, arcname, 0o644)
 
+    geodata_dir = os.path.join(script_dir, "geodata")
+    if os.path.isdir(geodata_dir):
+        for fname in sorted(os.listdir(geodata_dir)):
+            if fname.startswith(".") or fname.endswith((".tmp", ".swp", "~")):
+                continue
+            full_path = os.path.join(geodata_dir, fname)
+            if os.path.isfile(full_path) and os.path.getsize(full_path) > 0:
+                write_file(zf, full_path, f"geodata/{fname}", 0o644)
+
 print("[+] Successfully packaged module archive:", output_zip)
 EOF

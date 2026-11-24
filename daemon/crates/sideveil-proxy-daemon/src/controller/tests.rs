@@ -246,3 +246,55 @@ fn delay_probe_args_clamp_timeout_and_validate_url() {
     );
     assert!(resolve_delay_probe_args(Some("file:///etc/passwd"), None).is_err());
 }
+
+#[tokio::test]
+async fn global_mode_exposes_global_group_and_update_subscription_edits_metadata() {
+    let data_dir = temp_data_dir();
+    let ctrl = Arc::new(ProxyController::new(
+        data_dir.clone(),
+        data_dir.join("missing-mihomo"),
+    ));
+
+    let sub_id = import_sub(&ctrl, "Initial-Sub", SUB_A_YAML).await;
+
+    // Switching to Global mode prepends the GLOBAL selector group.
+    call_ok(
+        &ctrl,
+        methods::PROXY_SET_MODE,
+        Some(json!({ "mode": "global" })),
+    )
+    .await;
+    let listed: NodesListResponse =
+        serde_json::from_value(call_ok(&ctrl, methods::NODES_LIST, None).await)
+            .expect("decode global nodes");
+    assert_eq!(listed.groups[0].name, "GLOBAL");
+    assert!(listed.groups[0].selectable);
+
+    // proxy.updateSubscription renames and attaches a validated remote URL.
+    let updated = call_ok(
+        &ctrl,
+        methods::PROXY_UPDATE_SUBSCRIPTION,
+        Some(json!({
+            "id": sub_id,
+            "name": "Renamed-Sub",
+            "url": "https://sub.example.invalid/api/sub?token=secret"
+        })),
+    )
+    .await;
+    assert_eq!(updated["subscription"]["name"], "Renamed-Sub");
+    assert_eq!(
+        updated["subscription"]["displayUrl"],
+        "https://sub.example.invalid"
+    );
+    assert_eq!(updated["subscription"]["hasRemoteUrl"], true);
+
+    // Offline telemetry RPCs return safe empty snapshots.
+    let traffic = call_ok(&ctrl, methods::PROXY_GET_TRAFFIC, None).await;
+    assert_eq!(traffic["activeConnections"], 0);
+    let conns = call_ok(&ctrl, methods::PROXY_LIST_CONNECTIONS, None).await;
+    assert_eq!(conns["totalCount"], 0);
+    let closed = call_ok(&ctrl, methods::PROXY_CLOSE_CONNECTIONS, None).await;
+    assert_eq!(closed["closed"], false);
+
+    let _ = std::fs::remove_dir_all(&data_dir);
+}

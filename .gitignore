@@ -2,6 +2,7 @@
 out/
 cache/
 bin/
+geodata/
 *.zip
 *.tar.gz
 

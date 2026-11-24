@@ -341,9 +341,13 @@ test('mockProxyBridge handles advanced config and smart toggle settings lifecycl
   const { onMockPluginInvoke } = createMockProxyHandlers();
 
   const initial = onMockPluginInvoke(RPC_METHODS.PROXY_GET_SETTINGS);
-  assert.equal(initial.advanced.tunStack, 'gvisor');
+  assert.equal(initial.advanced.tunStack, 'mixed');
+  assert.equal(initial.advanced.sniffEnabled, true);
+  assert.equal(initial.advanced.ipv6, true);
+  assert.equal(initial.advanced.quicMode, 'reject');
   assert.equal(initial.advanced.dnsEnhancedMode, 'fake-ip');
   assert.equal(initial.smartToggle.enabled, false);
+  assert.deepEqual(initial.appRouting, { mode: 'off', packages: [] });
 
   const updatedAdv = onMockPluginInvoke(RPC_METHODS.PROXY_UPDATE_ADVANCED_CONFIG, {
     tunStack: 'mixed',

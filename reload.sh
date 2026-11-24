@@ -262,7 +262,15 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
     fi
 fi
 
-# 2. Deploy WebUI / Plugin
+# 2. Deploy Module Metadata (full mode)
+if [ "$DEPLOY_MODE" = "full" ]; then
+    echo "[*] Deploying module metadata to ${REMOTE_MOD_DIR}..."
+    push_file "${SCRIPT_DIR}/module.prop" "${REMOTE_MOD_DIR}/module.prop" 0644
+    push_file "${SCRIPT_DIR}/customize.sh" "${REMOTE_MOD_DIR}/customize.sh" 0755
+    push_file "${SCRIPT_DIR}/uninstall.sh" "${REMOTE_MOD_DIR}/uninstall.sh" 0755
+fi
+
+# 3. Deploy WebUI / Plugin
 if [ "$DEPLOY_MODE" = "full" ] || [ "$DEPLOY_MODE" = "webui" ]; then
     echo "[*] Deploying plugin files to ${REMOTE_PLUGIN_DIR}..."
     push_dir "${SCRIPT_DIR}/plugin" "${REMOTE_PLUGIN_DIR}"
@@ -270,7 +278,7 @@ if [ "$DEPLOY_MODE" = "full" ] || [ "$DEPLOY_MODE" = "webui" ]; then
     exec_remote "chown -R 0:1000 '${REMOTE_PLUGIN_DIR}' && find '${REMOTE_PLUGIN_DIR}' -type d -exec chmod 0755 {} + && find '${REMOTE_PLUGIN_DIR}' -type f -exec chmod 0644 {} +"
 
     echo "[*] Triggering SideVeil plugin reload..."
-    exec_remote "if [ -x /data/adb/modules/sideveil/bin/sideveil-ctl ]; then /data/adb/modules/sideveil/bin/sideveil-ctl plugins reload 2>/dev/null || true; else am force-stop pochita.sideveil.host 2>/dev/null || true; fi"
+    exec_remote "if [ -x /data/adb/modules/sideveil/bin/sideveil-ctl ]; then /data/adb/modules/sideveil/bin/sideveil-ctl plugins reload 2>/dev/null || true; /data/adb/modules/sideveil/bin/sideveil-ctl plugins grant sideveil.proxy --all-pending >/dev/null 2>&1 || true; else am force-stop pochita.sideveil.host 2>/dev/null || true; fi"
 fi
 
 # 3. Deploy Daemon & Restart Supervisor
@@ -278,6 +286,11 @@ if [ "$DEPLOY_MODE" = "full" ] || [ "$DEPLOY_MODE" = "daemon" ]; then
     echo "[*] Deploying service.sh and sideveil-proxy-daemon to ${REMOTE_MOD_DIR}..."
     push_file "${SCRIPT_DIR}/service.sh" "${REMOTE_MOD_DIR}/service.sh" 0755
     push_file "${SCRIPT_DIR}/bin/sideveil-proxy-daemon" "${REMOTE_MOD_DIR}/bin/sideveil-proxy-daemon" 0755
+    if [ -d "${SCRIPT_DIR}/geodata" ] && [ -n "$(ls -A "${SCRIPT_DIR}/geodata" 2>/dev/null)" ]; then
+        echo "[*] Deploying GeoData to ${REMOTE_MOD_DIR}/geodata..."
+        push_dir "${SCRIPT_DIR}/geodata" "${REMOTE_MOD_DIR}/geodata"
+        exec_remote "chown -R 0:0 '${REMOTE_MOD_DIR}/geodata' && chmod 0755 '${REMOTE_MOD_DIR}/geodata' && find '${REMOTE_MOD_DIR}/geodata' -type f -exec chmod 0644 {} +"
+    fi
 
     echo "[*] Restarting SideVeil Proxy supervisor in root cgroup..."
     exec_remote "mkdir -p '${REMOTE_DATA_DIR}' && chown 0:0 '${REMOTE_DATA_DIR}' && chmod 0700 '${REMOTE_DATA_DIR}'"

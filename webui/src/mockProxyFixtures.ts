@@ -1,7 +1,9 @@
 /**
- * Synthetic proxy nodes, strategy groups, and subscription fixtures for browser preview and contract tests.
+ * Synthetic proxy nodes, strategy groups, settings, and subscription fixtures
+ * for browser preview and contract tests.
  */
 
+import { sanitizePackageList } from './appRoutingHelpers.ts';
 import {
   PROXY_DEFAULTS,
   type ProxyGroupView,
@@ -42,7 +44,7 @@ export function createInitialMockSubscriptions(now: number): SubscriptionSummary
       displayUrl: 'https://sub.example.invalid',
       hasRemoteUrl: true,
       nodeCount: 5,
-      groupCount: 3,
+      groupCount: 4,
       updatedAtMs: now - 1_800_000,
       userInfo: {
         uploadBytes: 4_294_967_296,
@@ -96,6 +98,16 @@ export function createInitialMockGroups(): ProxyGroupView[] {
       nodes: [
         { name: '节点选择', protocol: 'Selector', delayMs: 46, alive: true },
         ...BASE_NODES.slice(0, 3).map((n) => ({ ...n })),
+      ],
+    },
+    {
+      name: 'GLOBAL',
+      groupType: 'Selector',
+      selected: '节点选择',
+      selectable: true,
+      nodes: [
+        { name: '节点选择', protocol: 'Selector', delayMs: 46, alive: true },
+        ...BASE_NODES.map((n) => ({ ...n })),
       ],
     },
   ];
@@ -158,14 +170,15 @@ export function createInitialMockSettings(): ProxySettingsResponse {
   return {
     advanced: {
       ipv6: true,
-      tunStack: 'gvisor',
+      tunStack: 'mixed',
       unifiedDelay: true,
       tcpConcurrent: true,
       dnsEnhancedMode: 'fake-ip',
-      sniffEnabled: false,
+      sniffEnabled: true,
       allowLan: false,
       logLevel: 'warning',
       mixedPort: PROXY_DEFAULTS.DEFAULT_MIXED_PORT,
+      quicMode: 'reject',
     },
     smartToggle: {
       enabled: false,
@@ -180,6 +193,10 @@ export function createInitialMockSettings(): ProxySettingsResponse {
       currentSsid: 'Cafe-Guest',
       autoPaused: false,
       reason: 'External network detected',
+    },
+    appRouting: {
+      mode: 'off',
+      packages: [],
     },
   };
 }
@@ -199,6 +216,10 @@ export function cloneSettings(settings: ProxySettingsResponse): ProxySettingsRes
         : {}),
       ...(settings.smartState.reason !== undefined ? { reason: settings.smartState.reason } : {}),
     },
+    appRouting: {
+      mode: settings.appRouting.mode,
+      packages: [...settings.appRouting.packages],
+    },
   };
 }
 
@@ -209,6 +230,7 @@ export function applyMockAdvancedConfig(
   if (!patch) return;
   if (typeof patch.ipv6 === 'boolean') settings.advanced.ipv6 = patch.ipv6;
   if (patch.tunStack) settings.advanced.tunStack = patch.tunStack;
+  if (patch.quicMode) settings.advanced.quicMode = patch.quicMode;
   if (typeof patch.unifiedDelay === 'boolean') settings.advanced.unifiedDelay = patch.unifiedDelay;
   if (typeof patch.tcpConcurrent === 'boolean') {
     settings.advanced.tcpConcurrent = patch.tcpConcurrent;
@@ -231,16 +253,7 @@ export function applyMockSmartToggle(
   if (!patch) return;
   if (typeof patch.enabled === 'boolean') settings.smartToggle.enabled = patch.enabled;
   if (Array.isArray(patch.trustedSsids)) {
-    const seen = new Set<string>();
-    const cleaned: string[] = [];
-    for (const raw of patch.trustedSsids) {
-      const trimmed = String(raw).trim();
-      if (trimmed && !seen.has(trimmed)) {
-        seen.add(trimmed);
-        cleaned.push(trimmed);
-      }
-    }
-    settings.smartToggle.trustedSsids = cleaned;
+    settings.smartToggle.trustedSsids = sanitizePackageList(patch.trustedSsids);
   }
   if (typeof patch.probeOpenclash === 'boolean') {
     settings.smartToggle.probeOpenclash = patch.probeOpenclash;

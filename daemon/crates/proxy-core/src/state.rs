@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::subscription::redact_url;
 use crate::types::{
-    ProxyAdvancedConfig, ProxyMode, RoutingMode, SmartToggleConfig, SubscriptionSummary,
-    SubscriptionUserInfo, sanitize_mixed_port,
+    AppRoutingConfig, ProxyAdvancedConfig, ProxyMode, RoutingMode, SmartToggleConfig,
+    SubscriptionSummary, SubscriptionUserInfo, sanitize_mixed_port,
 };
 use crate::{DEFAULT_AUTO_UPDATE_HOURS, DEFAULT_MIXED_PORT};
 
@@ -102,6 +102,9 @@ pub struct PersistedState {
     /// OpenClash-aware smart proxy auto-toggle preferences.
     #[serde(default)]
     pub smart_toggle: SmartToggleConfig,
+    /// Per-application split-tunneling preferences.
+    #[serde(default)]
+    pub app_routing: AppRoutingConfig,
 }
 
 impl Default for PersistedState {
@@ -117,6 +120,7 @@ impl Default for PersistedState {
             selected_nodes: BTreeMap::new(),
             advanced: ProxyAdvancedConfig::default(),
             smart_toggle: SmartToggleConfig::default(),
+            app_routing: AppRoutingConfig::default(),
         }
     }
 }
@@ -126,6 +130,7 @@ impl PersistedState {
     pub fn sanitize(&mut self) {
         self.advanced.sanitize();
         self.smart_toggle.sanitize();
+        self.app_routing.sanitize();
         self.mixed_port = self.advanced.mixed_port;
     }
 }

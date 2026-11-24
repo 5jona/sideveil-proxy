@@ -3,9 +3,12 @@
 
 #[cfg(test)]
 mod tests;
+mod uri_decode;
+mod uri_parsers;
 
 use serde_yaml_ng::{Mapping, Value};
 
+use self::uri_decode::try_decode_uri_subscription;
 use crate::types::SubscriptionUserInfo;
 
 /// Errors raised while validating subscription URLs or parsing ClashMeta YAML payloads.
@@ -82,6 +85,27 @@ pub(crate) fn parse_clash_yaml_mapping(
 pub fn parse_clash_yaml(raw_yaml: &str) -> Result<ParsedSubscription, SubscriptionError> {
     let (_root, summary) = parse_clash_yaml_mapping(raw_yaml)?;
     Ok(summary)
+}
+
+/// Normalizes a raw subscription payload into validated ClashMeta YAML.
+///
+/// Accepts standard Clash/Mihomo YAML directly, or converts Base64-encoded / plain
+/// proxy URI lists (`ss://`, `vmess://`, `vless://`, `trojan://`, `hysteria2://`, `hy2://`)
+/// into a complete ClashMeta YAML document with `proxies`, `proxy-groups`, and `rules`.
+pub fn normalize_subscription_payload(
+    raw: &str,
+) -> Result<(String, ParsedSubscription), SubscriptionError> {
+    match parse_clash_yaml_mapping(raw) {
+        Ok((_root, summary)) => Ok((raw.to_owned(), summary)),
+        Err(yaml_err) => {
+            if let Some(converted_yaml) = try_decode_uri_subscription(raw)
+                && let Ok((_root, summary)) = parse_clash_yaml_mapping(&converted_yaml)
+            {
+                return Ok((converted_yaml, summary));
+            }
+            Err(yaml_err)
+        }
+    }
 }
 
 fn extract_named_entries(root: &Mapping, key: &str) -> Vec<String> {

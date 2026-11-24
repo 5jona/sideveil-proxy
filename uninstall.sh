@@ -83,16 +83,17 @@ cleanup_chain() {
     chain="$3"
     parent="$4"
     count=0
-    while [ "$count" -lt 4 ] && "$bin" -t "$table" -D "$parent" -j "$chain" 2>/dev/null; do
+    while [ "$count" -lt 4 ] && "$bin" -w 5 -t "$table" -D "$parent" -j "$chain" 2>/dev/null; do
         count=$((count + 1))
     done
-    "$bin" -t "$table" -F "$chain" 2>/dev/null || true
-    "$bin" -t "$table" -X "$chain" 2>/dev/null || true
+    "$bin" -w 5 -t "$table" -F "$chain" 2>/dev/null || true
+    "$bin" -w 5 -t "$table" -X "$chain" 2>/dev/null || true
 }
 
 cleanup_ip_rules() {
     family="$1"
     for spec in \
+        "fwmark 0x00400000/0xfff00000 lookup 2024 pref 9000" \
         "fwmark 0x00400000/0xfff00000 lookup 2024 pref 15000" \
         "fwmark 0x00400000/0xfff00000 lookup 2024" \
         "fwmark 0x2024/0x2024 lookup 2024" \
@@ -121,6 +122,7 @@ IP6T_BIN="$(resolve_ip6t)"
 for bin in "$IPT_BIN" "$IP6T_BIN"; do
     cleanup_chain "$bin" mangle SIDEVEIL_PROXY_PRE PREROUTING
     cleanup_chain "$bin" mangle SIDEVEIL_PROXY_OUT OUTPUT
+    cleanup_chain "$bin" filter SIDEVEIL_PROXY_FLT OUTPUT
     cleanup_chain "$bin" nat SIDEVEIL_PROXY_PRE PREROUTING
     cleanup_chain "$bin" nat SIDEVEIL_PROXY_OUT OUTPUT
 done

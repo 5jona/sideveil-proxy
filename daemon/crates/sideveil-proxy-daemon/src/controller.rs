@@ -9,6 +9,7 @@ mod settings;
 mod settings_tests;
 mod slot;
 mod subscriptions;
+mod telemetry;
 #[cfg(test)]
 mod tests;
 
@@ -115,6 +116,13 @@ impl ProxyController {
             methods::PROXY_UPDATE_ADVANCED_CONFIG => self.rpc_update_advanced_config(p).await,
             methods::PROXY_UPDATE_SMART_TOGGLE => self.rpc_update_smart_toggle(p).await,
             methods::PROXY_EVALUATE_SMART_TOGGLE => Ok(self.rpc_evaluate_smart_toggle().await),
+            methods::PROXY_SET_APP_ROUTING => self.rpc_set_app_routing(p).await,
+            methods::PROXY_TOGGLE_APP_PACKAGE => self.rpc_toggle_app_package(p).await,
+            methods::PROXY_CLOSE_CONNECTIONS => self.rpc_close_connections().await,
+            methods::PROXY_GET_TRAFFIC => self.rpc_get_traffic().await,
+            methods::PROXY_LIST_CONNECTIONS => self.rpc_list_connections(p).await,
+            methods::PROXY_RUN_DIAGNOSTICS => Ok(self.rpc_run_diagnostics().await),
+            methods::PROXY_UPDATE_SUBSCRIPTION => self.rpc_update_subscription(p).await,
             methods::SUBSCRIPTION_LIST => Ok(self.rpc_list_subscriptions().await),
             methods::SUBSCRIPTION_IMPORT => self.rpc_import_subscription(p).await,
             methods::SUBSCRIPTION_REFRESH => self.rpc_refresh_subscription(p).await,

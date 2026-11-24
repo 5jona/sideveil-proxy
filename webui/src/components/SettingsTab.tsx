@@ -1,6 +1,7 @@
 /**
- * Settings tab providing routing mode selection (`tun` / `local`), Mihomo core diagnostics,
- * local mixed port readout, and manual emergency network rollback.
+ * Settings tab providing routing mode selection (`tun` / `local`), per-app split-tunneling,
+ * smart environment auto-toggle, advanced Mihomo core tuning, core diagnostics, and manual
+ * emergency network rollback.
  */
 
 import {
@@ -16,10 +17,12 @@ import type {
   ProxySettingsResponse,
   ProxyStatusResponse,
   RoutingMode,
+  SetAppRoutingParams,
   UpdateAdvancedConfigParams,
   UpdateSmartToggleParams,
 } from '../types.ts';
 import { AdvancedProxyCard } from './AdvancedProxyCard.tsx';
+import { AppRoutingCard } from './AppRoutingCard.tsx';
 import { SmartToggleCard } from './SmartToggleCard.tsx';
 
 const ROUTING_MODE_OPTIONS: readonly SegmentedControlOption<RoutingMode>[] = [
@@ -34,6 +37,7 @@ export interface SettingsTabProps {
   busy?: boolean;
   savingAdvanced?: boolean;
   savingSmartToggle?: boolean;
+  savingAppRouting?: boolean;
   evaluatingSmart?: boolean;
   onChangeRoutingMode: (routingMode: RoutingMode) => void;
   onUpdateAdvancedConfig: (patch: UpdateAdvancedConfigParams) => Promise<void> | void;
@@ -42,11 +46,12 @@ export interface SettingsTabProps {
     toastMessage?: string,
   ) => Promise<void> | void;
   onEvaluateSmartToggle: () => Promise<void> | void;
+  onSetAppRouting: (params: SetAppRoutingParams, toastMessage?: string) => Promise<void> | void;
   onRollbackNetwork: () => void;
 }
 
 /**
- * Renders the proxy routing, smart environment toggle, advanced Mihomo config, and recovery tab.
+ * Renders the proxy routing, per-app split-tunneling, smart toggle, advanced core, and recovery tab.
  */
 export function SettingsTab({
   status,
@@ -54,11 +59,13 @@ export function SettingsTab({
   busy = false,
   savingAdvanced = false,
   savingSmartToggle = false,
+  savingAppRouting = false,
   evaluatingSmart = false,
   onChangeRoutingMode,
   onUpdateAdvancedConfig,
   onUpdateSmartToggle,
   onEvaluateSmartToggle,
+  onSetAppRouting,
   onRollbackNetwork,
 }: SettingsTabProps) {
   return (
@@ -85,6 +92,13 @@ export function SettingsTab({
           DNS，确保代理进程重启或切换配置时永不锁死宿主机网络。
         </p>
       </Card>
+
+      <AppRoutingCard
+        appRouting={settings.appRouting}
+        busy={busy}
+        saving={savingAppRouting}
+        onSetAppRouting={onSetAppRouting}
+      />
 
       <SmartToggleCard
         smartToggle={settings.smartToggle}

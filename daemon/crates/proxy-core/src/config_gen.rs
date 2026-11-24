@@ -1,7 +1,7 @@
 //! Safe runtime `ClashMeta` (Mihomo) configuration synthesizer.
 //!
 //! Preserves subscription `proxies`, `proxy-groups`, `proxy-providers`, `rule-providers`,
-//! and `rules` while enforcing `SideVeil` security and Android routing invariants.
+//! and `rules` while enforcing `SideVeil` security and Android dual-stack routing invariants.
 
 mod dns;
 #[cfg(test)]
@@ -9,7 +9,10 @@ mod tests;
 
 use serde_yaml_ng::{Mapping, Value};
 
-use self::dns::{DEFAULT_FALLBACK_NAMESERVERS, DEFAULT_PLAIN_NAMESERVERS, apply_dns_block};
+use self::dns::{
+    DEFAULT_DOMESTIC_DOH_NAMESERVERS, DEFAULT_FALLBACK_NAMESERVERS, DEFAULT_PLAIN_NAMESERVERS,
+    apply_dns_block,
+};
 use crate::subscription::{SubscriptionError, parse_clash_yaml_mapping};
 use crate::types::{DnsEnhancedMode, ProxyAdvancedConfig, ProxyMode, RoutingMode};
 
@@ -22,6 +25,17 @@ const CONFLICTING_ROOT_KEYS: &[&str] = &[
     "external-ui",
     "external-controller-tls",
 ];
+
+/// Default IPv4 point-to-point CIDR assigned to the Mihomo Android TUN interface.
+pub const DEFAULT_TUN_INET4_ADDRESS: &str = "172.19.0.1/30";
+/// Default IPv6 point-to-point CIDR assigned to the Mihomo Android TUN interface.
+pub const DEFAULT_TUN_INET6_ADDRESS: &str = "fdfe:dcba:9876::1/126";
+/// Default TUN interface MTU.
+pub const DEFAULT_TUN_MTU: u16 = 1500;
+/// Default IPv4 Fake-IP CIDR pool.
+pub const DEFAULT_FAKE_IP_RANGE: &str = "198.18.0.1/16";
+/// Default IPv6 Fake-IP CIDR pool.
+pub const DEFAULT_FAKE_IP_RANGE6: &str = "fc00::/18";
 
 /// Errors returned while synthesizing a hardened Mihomo runtime configuration.
 #[derive(Debug, thiserror::Error)]
@@ -54,16 +68,12 @@ pub struct RuntimeConfigOptions {
     pub routing_mark: u32,
 }
 
-/// Extensible Mihomo config synthesis policy and DNS/TUN tuning seam.
-///
-/// [`ProxySynthesisOptions::default()`] preserves the hardened Android runtime defaults
-/// used by [`synthesize_mihomo_config`], allowing future Phase 3 config options to extend
-/// synthesis behavior without breaking callers constructing [`RuntimeConfigOptions`].
+/// Extensible Mihomo config synthesis policy and dual-stack DNS/TUN tuning options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProxySynthesisOptions {
     /// Mihomo runtime log level (`"warning"` by default).
     pub log_level: String,
-    /// Enable IPv6 outbound dialing and DNS resolution (`true` by default).
+    /// Enable IPv6 outbound dialing, TUN `inet6-address`, and DNS resolution (`true` by default).
     pub ipv6: bool,
     /// Enable unified latency measurement excluding handshake overhead (`true` by default).
     pub unified_delay: bool,
@@ -71,19 +81,23 @@ pub struct ProxySynthesisOptions {
     pub tcp_concurrent: bool,
     /// Permit LAN clients to connect to the local mixed listener (`false` by default).
     pub allow_lan: bool,
-    /// Inject an OpenClash-style TLS/HTTP/QUIC domain sniffer block (`false` by default).
+    /// Inject a TLS/HTTP/QUIC domain sniffer block (`true` by default).
     pub sniff_enabled: bool,
     /// DNS enhanced interception mode (`fake-ip` by default, or `redir-host`).
     pub dns_enhanced_mode: DnsEnhancedMode,
-    /// Userspace TUN TCP/IP stack implementation (`"gvisor"` by default).
+    /// Userspace TUN TCP/IP stack implementation (`"mixed"` by default).
     pub tun_stack: String,
     /// Loopback DNS listener address (`"127.0.0.1:1053"` by default).
     pub dns_listen: String,
     /// Fake-IP IPv4 CIDR pool (`"198.18.0.1/16"` by default).
     pub fake_ip_range: String,
-    /// Plain bootstrap nameservers used when subscription DNS is absent or `"system"`-only.
+    /// Fake-IP IPv6 CIDR pool (`"fc00::/18"` by default).
+    pub fake_ip_range6: String,
+    /// Plain bootstrap/proxy-server nameservers (`223.5.5.5`, `119.29.29.29`).
     pub default_nameservers: Vec<String>,
-    /// Encrypted fallback DNS resolvers injected when synthesizing a fresh DNS block.
+    /// Domestic DoH resolvers used for `nameserver` and `geosite:cn,private`.
+    pub domestic_doh_nameservers: Vec<String>,
+    /// Remote DoH fallback resolvers (`1.1.1.1`, `8.8.8.8`).
     pub fallback_nameservers: Vec<String>,
 }
 
@@ -95,12 +109,17 @@ impl Default for ProxySynthesisOptions {
             unified_delay: true,
             tcp_concurrent: true,
             allow_lan: false,
-            sniff_enabled: false,
+            sniff_enabled: true,
             dns_enhanced_mode: DnsEnhancedMode::FakeIp,
-            tun_stack: "gvisor".to_owned(),
+            tun_stack: "mixed".to_owned(),
             dns_listen: "127.0.0.1:1053".to_owned(),
-            fake_ip_range: "198.18.0.1/16".to_owned(),
+            fake_ip_range: DEFAULT_FAKE_IP_RANGE.to_owned(),
+            fake_ip_range6: DEFAULT_FAKE_IP_RANGE6.to_owned(),
             default_nameservers: DEFAULT_PLAIN_NAMESERVERS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            domestic_doh_nameservers: DEFAULT_DOMESTIC_DOH_NAMESERVERS
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect(),
@@ -113,7 +132,7 @@ impl Default for ProxySynthesisOptions {
 }
 
 impl ProxySynthesisOptions {
-    /// Builds synthesis options from persisted OpenClash-inspired [`ProxyAdvancedConfig`].
+    /// Builds synthesis options from persisted [`ProxyAdvancedConfig`].
     pub fn from_advanced(cfg: &ProxyAdvancedConfig) -> Self {
         Self {
             log_level: cfg.log_level.as_mihomo_str().to_owned(),
@@ -184,6 +203,8 @@ pub fn synthesize_mihomo_config_with_options(
     );
     root.insert(ykey("find-process-mode"), ystr("off"));
 
+    apply_profile_block(&mut root);
+
     if opts.routing_mode == RoutingMode::Tun {
         root.insert(
             ykey("routing-mark"),
@@ -205,9 +226,22 @@ pub fn synthesize_mihomo_config_with_options(
     Ok(out)
 }
 
+fn apply_profile_block(root: &mut Mapping) {
+    let profile_key = ykey("profile");
+    let mut profile = root
+        .get(&profile_key)
+        .and_then(Value::as_mapping)
+        .cloned()
+        .unwrap_or_default();
+    profile.insert(ykey("store-selected"), Value::Bool(true));
+    profile.insert(ykey("store-fake-ip"), Value::Bool(true));
+    root.insert(profile_key, Value::Mapping(profile));
+}
+
 fn build_sniffer_block() -> Value {
     let mut sniffer = Mapping::new();
     sniffer.insert(ykey("enable"), Value::Bool(true));
+    sniffer.insert(ykey("force-dns-mapping"), Value::Bool(true));
     sniffer.insert(ykey("parse-pure-ip"), Value::Bool(true));
 
     let mut protocols = Mapping::new();
@@ -218,8 +252,12 @@ fn build_sniffer_block() -> Value {
         Value::Sequence(vec![
             Value::Number(443u16.into()),
             Value::Number(8443u16.into()),
+            Value::Number(5228u16.into()),
+            Value::Number(5229u16.into()),
+            Value::Number(5230u16.into()),
         ]),
     );
+    tls.insert(ykey("override-destination"), Value::Bool(true));
     protocols.insert(ykey("TLS"), Value::Mapping(tls));
 
     let mut http = Mapping::new();
@@ -238,9 +276,14 @@ fn build_sniffer_block() -> Value {
             Value::Number(8443u16.into()),
         ]),
     );
+    quic.insert(ykey("override-destination"), Value::Bool(true));
     protocols.insert(ykey("QUIC"), Value::Mapping(quic));
 
     sniffer.insert(ykey("sniff"), Value::Mapping(protocols));
+    sniffer.insert(
+        ykey("skip-domain"),
+        ystr_seq(&["Mijia Cloud", "+.push.apple.com"]),
+    );
     Value::Mapping(sniffer)
 }
 
@@ -252,6 +295,17 @@ fn build_tun_block(opts: &RuntimeConfigOptions, synthesis: &ProxySynthesisOption
     );
     tun.insert(ykey("device"), ystr(&opts.tun_device));
     tun.insert(ykey("stack"), ystr(&synthesis.tun_stack));
+    tun.insert(ykey("mtu"), Value::Number(DEFAULT_TUN_MTU.into()));
+    tun.insert(
+        ykey("inet4-address"),
+        ystr_seq(&[DEFAULT_TUN_INET4_ADDRESS]),
+    );
+    if synthesis.ipv6 {
+        tun.insert(
+            ykey("inet6-address"),
+            ystr_seq(&[DEFAULT_TUN_INET6_ADDRESS]),
+        );
+    }
     tun.insert(ykey("auto-route"), Value::Bool(false));
     tun.insert(ykey("auto-detect-interface"), Value::Bool(true));
     tun.insert(ykey("strict-route"), Value::Bool(false));

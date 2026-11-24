@@ -2,8 +2,13 @@
 // Source: contracts/proxy.contract.json
 
 import type {
+  CloseConnectionsResponse,
+  DiagnosticsResponse,
+  ListConnectionsParams,
+  ListConnectionsResponse,
   NodesListResponse,
   ProxyStatusResponse,
+  ProxyTrafficResponse,
   SelectNodeParams,
   SelectNodeResponse,
   SetAutoUpdateParams,
@@ -19,9 +24,12 @@ import type {
   TestDelayResponse,
   TestGroupDelayParams,
   TestGroupDelayResponse,
+  UpdateSubscriptionParams,
 } from './proxyModels.ts';
 import type {
   ProxySettingsResponse,
+  SetAppRoutingParams,
+  ToggleAppPackageParams,
   UpdateAdvancedConfigParams,
   UpdateSmartToggleParams,
 } from './proxySettings.ts';
@@ -65,6 +73,13 @@ export const PROXY_METHODS = {
   PROXY_UPDATE_ADVANCED_CONFIG: 'proxy.updateAdvancedConfig',
   PROXY_UPDATE_SMART_TOGGLE: 'proxy.updateSmartToggle',
   PROXY_EVALUATE_SMART_TOGGLE: 'proxy.evaluateSmartToggle',
+  PROXY_SET_APP_ROUTING: 'proxy.setAppRouting',
+  PROXY_TOGGLE_APP_PACKAGE: 'proxy.toggleAppPackage',
+  PROXY_CLOSE_CONNECTIONS: 'proxy.closeConnections',
+  PROXY_GET_TRAFFIC: 'proxy.getTraffic',
+  PROXY_LIST_CONNECTIONS: 'proxy.listConnections',
+  PROXY_RUN_DIAGNOSTICS: 'proxy.runDiagnostics',
+  PROXY_UPDATE_SUBSCRIPTION: 'proxy.updateSubscription',
   SUBSCRIPTION_LIST: 'subscription.list',
   SUBSCRIPTION_IMPORT: 'subscription.import',
   SUBSCRIPTION_REFRESH: 'subscription.refresh',
@@ -117,6 +132,34 @@ export interface ProxyRpcMethodMap {
   'proxy.evaluateSmartToggle': {
     params: void;
     result: ProxySettingsResponse;
+  };
+  'proxy.setAppRouting': {
+    params: SetAppRoutingParams;
+    result: ProxySettingsResponse;
+  };
+  'proxy.toggleAppPackage': {
+    params: ToggleAppPackageParams;
+    result: ProxySettingsResponse;
+  };
+  'proxy.closeConnections': {
+    params: void;
+    result: CloseConnectionsResponse;
+  };
+  'proxy.getTraffic': {
+    params: void;
+    result: ProxyTrafficResponse;
+  };
+  'proxy.listConnections': {
+    params: ListConnectionsParams;
+    result: ListConnectionsResponse;
+  };
+  'proxy.runDiagnostics': {
+    params: void;
+    result: DiagnosticsResponse;
+  };
+  'proxy.updateSubscription': {
+    params: UpdateSubscriptionParams;
+    result: SubscriptionRefreshResponse;
   };
   'subscription.list': {
     params: void;

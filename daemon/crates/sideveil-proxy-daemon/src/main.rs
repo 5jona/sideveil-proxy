@@ -3,6 +3,7 @@
 //! and bridges JSON-RPC 2.0 calls over SideVeil Hub's `hub.sock`.
 
 mod controller;
+mod diagnostics;
 mod fetcher;
 mod hub_client;
 mod mihomo_api;
