@@ -1,5 +1,7 @@
 //! In-memory runtime state slot guarded by `ProxyController::inner`.
 
+use std::time::Instant;
+
 use proxy_core::rpc::{ProxySettingsResponse, SubscriptionListResponse};
 use proxy_core::state::{PersistedState, StoredSubscription};
 use proxy_core::types::{ProxyStatusResponse, SmartToggleRuntimeState};
@@ -8,6 +10,7 @@ use sideveil_protocol::sensor::NetworkContextSnapshot;
 use super::error::{ControllerError, ControllerResult};
 use crate::mihomo_api::MihomoApiClient;
 use crate::mihomo_proc::ManagedMihomo;
+use crate::routing::RoutingApplyConfig;
 
 /// Mutable in-memory runtime slot guarded by [`super::ProxyController::inner`].
 #[derive(Debug)]
@@ -24,6 +27,7 @@ pub(super) struct RuntimeSlot {
     pub(super) smart_state: SmartToggleRuntimeState,
     pub(super) last_network_context: Option<NetworkContextSnapshot>,
     pub(super) manual_override: bool,
+    pub(super) last_traffic_sample: Option<(Instant, u64, u64)>,
 }
 
 impl RuntimeSlot {
@@ -41,6 +45,7 @@ impl RuntimeSlot {
             smart_state: SmartToggleRuntimeState::default(),
             last_network_context: None,
             manual_override: false,
+            last_traffic_sample: None,
         }
     }
 
@@ -64,6 +69,15 @@ impl RuntimeSlot {
             advanced: self.state.advanced.clone(),
             smart_toggle: self.state.smart_toggle.clone(),
             smart_state: self.smart_state.clone(),
+            app_routing: self.state.app_routing.clone(),
+        }
+    }
+
+    pub(super) fn routing_apply_config(&self) -> RoutingApplyConfig {
+        RoutingApplyConfig {
+            ipv6_enabled: self.state.advanced.ipv6,
+            quic_mode: self.state.advanced.quic_mode,
+            app_routing: self.state.app_routing.clone(),
         }
     }
 

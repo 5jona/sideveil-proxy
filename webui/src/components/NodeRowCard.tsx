@@ -7,6 +7,7 @@ import { Badge, Button, cn } from '@gojona/ui';
 import { Check, Gauge } from 'lucide-react';
 import { memo } from 'react';
 import { delayTone } from '../formatters.ts';
+import { isNodeUnavailable } from '../nodeState.ts';
 import { formatProtocolBadge } from '../protocolBadges.ts';
 import type { ProxyNodeView } from '../types.ts';
 
@@ -23,7 +24,7 @@ export interface NodeRowCardProps {
 }
 
 /**
- * Memoized 340dp node card avoiding unnecessary re-renders when sibling nodes update latency.
+ * Memoized 344dp node card avoiding unnecessary re-renders when sibling nodes update latency.
  */
 export const NodeRowCard = memo(function NodeRowCard({
   groupName,
@@ -35,8 +36,8 @@ export const NodeRowCard = memo(function NodeRowCard({
   onSelectNode,
   onTestNodeDelay,
 }: NodeRowCardProps) {
-  const isTimeout = !node.alive || (node.delayMs != null && node.delayMs <= 0);
-  const tone = !live || isTesting ? 'neutral' : isTimeout ? 'danger' : delayTone(node.delayMs);
+  const isTimeout = isNodeUnavailable(node);
+  const tone = !live || isTesting || isTimeout ? 'neutral' : delayTone(node.delayMs);
   const delayText = !live
     ? '待启动'
     : isTesting

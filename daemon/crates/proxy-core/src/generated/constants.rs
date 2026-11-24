@@ -41,6 +41,13 @@ pub mod methods {
     pub const PROXY_UPDATE_ADVANCED_CONFIG: &str = "proxy.updateAdvancedConfig";
     pub const PROXY_UPDATE_SMART_TOGGLE: &str = "proxy.updateSmartToggle";
     pub const PROXY_EVALUATE_SMART_TOGGLE: &str = "proxy.evaluateSmartToggle";
+    pub const PROXY_SET_APP_ROUTING: &str = "proxy.setAppRouting";
+    pub const PROXY_TOGGLE_APP_PACKAGE: &str = "proxy.toggleAppPackage";
+    pub const PROXY_CLOSE_CONNECTIONS: &str = "proxy.closeConnections";
+    pub const PROXY_GET_TRAFFIC: &str = "proxy.getTraffic";
+    pub const PROXY_LIST_CONNECTIONS: &str = "proxy.listConnections";
+    pub const PROXY_RUN_DIAGNOSTICS: &str = "proxy.runDiagnostics";
+    pub const PROXY_UPDATE_SUBSCRIPTION: &str = "proxy.updateSubscription";
     pub const SUBSCRIPTION_LIST: &str = "subscription.list";
     pub const SUBSCRIPTION_IMPORT: &str = "subscription.import";
     pub const SUBSCRIPTION_REFRESH: &str = "subscription.refresh";

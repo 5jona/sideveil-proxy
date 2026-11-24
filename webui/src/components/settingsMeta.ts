@@ -3,17 +3,35 @@
  */
 
 import type { FilterChipOption, SegmentedControlOption } from '@gojona/ui';
-import type { CoreLogLevel, DnsEnhancedMode, SmartNetworkEnv, TunStack } from '../types.ts';
+import type {
+  AppRoutingMode,
+  CoreLogLevel,
+  DnsEnhancedMode,
+  QuicMode,
+  SmartNetworkEnv,
+  TunStack,
+} from '../types.ts';
 
 export const TUN_STACK_OPTIONS: readonly SegmentedControlOption<TunStack>[] = [
+  { value: 'mixed', label: 'Mixed' },
   { value: 'gvisor', label: 'gVisor' },
   { value: 'system', label: 'System' },
-  { value: 'mixed', label: 'Mixed' },
 ];
 
 export const DNS_MODE_OPTIONS: readonly SegmentedControlOption<DnsEnhancedMode>[] = [
   { value: 'fake-ip', label: 'Fake-IP' },
   { value: 'redir-host', label: 'Redir-Host' },
+];
+
+export const QUIC_MODE_OPTIONS: readonly SegmentedControlOption<QuicMode>[] = [
+  { value: 'reject', label: '拦截 QUIC（推荐）' },
+  { value: 'allow', label: '放行 QUIC' },
+];
+
+export const APP_ROUTING_MODE_OPTIONS: readonly SegmentedControlOption<AppRoutingMode>[] = [
+  { value: 'off', label: '关闭' },
+  { value: 'bypass', label: '绕过直连' },
+  { value: 'allowlist', label: '仅代理选中' },
 ];
 
 export const LOG_LEVEL_OPTIONS: readonly FilterChipOption<CoreLogLevel>[] = [
@@ -40,13 +58,13 @@ export const ADVANCED_TOGGLES: readonly {
   {
     key: 'ipv6',
     title: 'IPv6 双栈',
-    description: '允许 IPv6 出站连接与 AAAA 解析',
+    description: '默认开启完整双栈；关闭时主动拒绝公网 IPv6 以防泄漏',
     ariaLabel: '开启 IPv6 双栈',
   },
   {
     key: 'sniffEnabled',
     title: '域名嗅探（Sniffer）',
-    description: '嗅探 TLS / HTTP / QUIC 真实域名',
+    description: '默认开启，嗅探 TLS / HTTP / QUIC 真实域名提升分流精度',
     ariaLabel: '开启域名嗅探',
   },
   {

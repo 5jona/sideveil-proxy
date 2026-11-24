@@ -1,6 +1,6 @@
 id=sideveil_proxy
 name=SideVeil Proxy
-version=v0.1.0
-versionCode=1
+version=v0.2.0
+versionCode=200
 author=pochita
 description=ClashMeta (Mihomo) proxy plugin for SideVeil with safe TUN routing and automatic rollback.

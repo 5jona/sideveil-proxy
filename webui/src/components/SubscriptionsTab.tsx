@@ -4,11 +4,15 @@
 
 import { Badge, Card, EmptyState, SegmentedControl, type SegmentedControlOption } from '@gojona/ui';
 import { Rss } from 'lucide-react';
-import type { SubscriptionImportParams, SubscriptionSummary } from '../types.ts';
+import type {
+  SubscriptionImportParams,
+  SubscriptionSummary,
+  UpdateSubscriptionParams,
+} from '../types.ts';
 import { SubscriptionCard } from './SubscriptionCard.tsx';
 import { SubscriptionImportCard } from './SubscriptionImportCard.tsx';
 
-/** Compact 4-segment auto-update interval options sized for the 340dp drawer width. */
+/** Compact 4-segment auto-update interval options sized for the 344dp drawer width. */
 const AUTO_UPDATE_OPTIONS: readonly SegmentedControlOption<string>[] = [
   { value: '0', label: '关闭' },
   { value: '12', label: '12h' },
@@ -22,9 +26,11 @@ export interface SubscriptionsTabProps {
   activeId: string | null;
   autoUpdateHours: number;
   refreshingId: string | null;
+  updatingId?: string | null;
   importing: boolean;
   openImportSignal?: number;
   onImportSubscription: (params: SubscriptionImportParams) => Promise<void> | void;
+  onUpdateSubscription: (params: UpdateSubscriptionParams) => Promise<void> | void;
   onSelectSubscription: (id: string) => void;
   onRefreshSubscription: (id: string) => void;
   onDeleteSubscription: (id: string) => void;
@@ -32,17 +38,19 @@ export interface SubscriptionsTabProps {
 }
 
 /**
- * Subscriptions tab view allowing users to import, switch, refresh, delete, and schedule
- * ClashMeta subscription profiles.
+ * Subscriptions tab view allowing users to import, edit, switch, refresh, delete, and schedule
+ * ClashMeta / Base64 subscription profiles.
  */
 export function SubscriptionsTab({
   subscriptions,
   activeId,
   autoUpdateHours,
   refreshingId,
+  updatingId = null,
   importing,
   openImportSignal,
   onImportSubscription,
+  onUpdateSubscription,
   onSelectSubscription,
   onRefreshSubscription,
   onDeleteSubscription,
@@ -60,7 +68,7 @@ export function SubscriptionsTab({
         <EmptyState
           icon={<Rss className="size-5" />}
           title="暂无订阅配置"
-          description="点击上方「新增」导入 ClashMeta 订阅链接或离线 YAML。"
+          description="点击上方「新增」导入 Clash YAML 订阅链接或 Base64 节点列表。"
         />
       ) : (
         <ul className="flex flex-col gap-2" aria-label="订阅配置列表">
@@ -70,8 +78,10 @@ export function SubscriptionsTab({
               subscription={sub}
               isActive={sub.id === activeId}
               isRefreshing={refreshingId === sub.id}
+              isUpdating={updatingId === sub.id}
               onSelectSubscription={onSelectSubscription}
               onRefreshSubscription={onRefreshSubscription}
+              onUpdateSubscription={onUpdateSubscription}
               onDeleteSubscription={onDeleteSubscription}
             />
           ))}

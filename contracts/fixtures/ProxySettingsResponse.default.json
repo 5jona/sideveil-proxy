@@ -1,14 +1,15 @@
 {
   "advanced": {
     "ipv6": true,
-    "tunStack": "gvisor",
+    "tunStack": "mixed",
     "unifiedDelay": true,
     "tcpConcurrent": true,
     "dnsEnhancedMode": "fake-ip",
-    "sniffEnabled": false,
+    "sniffEnabled": true,
     "allowLan": false,
     "logLevel": "warning",
-    "mixedPort": 7890
+    "mixedPort": 7890,
+    "quicMode": "reject"
   },
   "smartToggle": {
     "enabled": false,
@@ -21,5 +22,9 @@
   "smartState": {
     "environment": "unknown",
     "autoPaused": false
+  },
+  "appRouting": {
+    "mode": "off",
+    "packages": []
   }
 }

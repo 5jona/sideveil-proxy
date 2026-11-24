@@ -45,6 +45,16 @@ pub fn parse_static_groups(
     raw_yaml: &str,
     saved_selections: &BTreeMap<String, String>,
 ) -> Result<Vec<ProxyGroupView>, SubscriptionError> {
+    parse_static_groups_for_mode(raw_yaml, saved_selections, false)
+}
+
+/// Parses static [`ProxyGroupView`] entries from a local ClashMeta subscription YAML,
+/// optionally prepending a synthetic `GLOBAL` selector when `include_global` is `true`.
+pub fn parse_static_groups_for_mode(
+    raw_yaml: &str,
+    saved_selections: &BTreeMap<String, String>,
+    include_global: bool,
+) -> Result<Vec<ProxyGroupView>, SubscriptionError> {
     let parsed: Value = serde_yaml_ng::from_str(raw_yaml)?;
     let Value::Mapping(root) = parsed else {
         return Err(SubscriptionError::TopLevelNotMapping);
@@ -79,7 +89,60 @@ pub fn parse_static_groups(
         ));
     }
 
+    if include_global && (!groups.is_empty() || !proxy_order.is_empty()) {
+        groups.insert(
+            0,
+            build_static_global_group(
+                &groups,
+                &proxy_order,
+                &protocol_map,
+                &group_types,
+                saved_selections,
+            ),
+        );
+    }
+
     Ok(groups)
+}
+
+fn build_static_global_group(
+    groups: &[ProxyGroupView],
+    proxy_order: &[String],
+    protocol_map: &HashMap<String, String>,
+    group_types: &HashMap<String, String>,
+    saved_selections: &BTreeMap<String, String>,
+) -> ProxyGroupView {
+    let mut members: Vec<String> = groups.iter().map(|g| g.name.clone()).collect();
+    for proxy in proxy_order {
+        if !members.iter().any(|m| m == proxy) {
+            members.push(proxy.clone());
+        }
+    }
+    if !members.iter().any(|m| m == "DIRECT") {
+        members.push("DIRECT".to_owned());
+    }
+    let nodes = members
+        .iter()
+        .map(|member| ProxyNodeView {
+            name: member.clone(),
+            protocol: resolve_member_protocol(member, protocol_map, group_types),
+            delay_ms: None,
+            alive: true,
+        })
+        .collect();
+    let selected = saved_selections
+        .get("GLOBAL")
+        .filter(|saved| members.iter().any(|m| m == *saved))
+        .cloned()
+        .or_else(|| members.first().cloned())
+        .unwrap_or_default();
+    ProxyGroupView {
+        name: "GLOBAL".to_owned(),
+        group_type: "Selector".to_owned(),
+        selected,
+        selectable: true,
+        nodes,
+    }
 }
 
 fn extract_proxy_protocols(root: &Mapping) -> (Vec<String>, HashMap<String, String>) {

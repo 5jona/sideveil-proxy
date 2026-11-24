@@ -7,12 +7,13 @@ use crate::generated::settings::{UpdateAdvancedConfigParams, UpdateSmartTogglePa
 use crate::{DEFAULT_MIXED_PORT, DEFAULT_OPENCLASH_PORT};
 
 pub use crate::generated::models::{
-    ProxyGroupView, ProxyMode, ProxyNodeView, ProxyRunState, ProxyStatusResponse, RoutingMode,
-    SubscriptionSummary, SubscriptionUserInfo,
+    DiagnosticCheckItem, DiagnosticStatus, ProxyGroupView, ProxyMode, ProxyNodeView, ProxyRunState,
+    ProxyStatusResponse, RoutingMode, SubscriptionSummary, SubscriptionUserInfo,
 };
 pub use crate::generated::settings::{
-    CoreLogLevel, DnsEnhancedMode, ProxyAdvancedConfig, ProxySettingsResponse, SmartNetworkEnv,
-    SmartToggleConfig, SmartToggleRuntimeState, TunStack,
+    AppRoutingConfig, AppRoutingMode, CoreLogLevel, DnsEnhancedMode, ProxyAdvancedConfig,
+    ProxySettingsResponse, QuicMode, SmartNetworkEnv, SmartToggleConfig, SmartToggleRuntimeState,
+    TunStack,
 };
 
 /// Minimum unprivileged TCP port permitted for the local HTTP/SOCKS5 mixed listener.
@@ -55,7 +56,7 @@ impl Default for ProxyRunState {
 #[allow(clippy::derivable_impls)]
 impl Default for TunStack {
     fn default() -> Self {
-        Self::Gvisor
+        Self::Mixed
     }
 }
 
@@ -67,6 +68,83 @@ impl TunStack {
             Self::System => "system",
             Self::Mixed => "mixed",
         }
+    }
+}
+
+#[allow(clippy::derivable_impls)]
+impl Default for QuicMode {
+    fn default() -> Self {
+        Self::Reject
+    }
+}
+
+#[allow(clippy::derivable_impls)]
+impl Default for AppRoutingMode {
+    fn default() -> Self {
+        Self::Off
+    }
+}
+
+impl Default for AppRoutingConfig {
+    fn default() -> Self {
+        Self {
+            mode: AppRoutingMode::Off,
+            packages: Vec::new(),
+        }
+    }
+}
+
+impl AppRoutingConfig {
+    /// Trims, validates, and deduplicates Android package names while preserving order.
+    pub fn sanitize(&mut self) {
+        self.packages = sanitize_packages(&self.packages);
+    }
+
+    /// Toggles or explicitly sets whether `package_name` is routed through the proxy.
+    pub fn toggle_package(&mut self, package_name: &str, routed: Option<bool>) {
+        let pkg = package_name.trim();
+        if pkg.is_empty() || pkg.chars().any(char::is_whitespace) {
+            return;
+        }
+        match self.mode {
+            AppRoutingMode::Off => {
+                if routed == Some(true) {
+                    self.packages.retain(|p| p != pkg);
+                } else {
+                    self.mode = AppRoutingMode::Bypass;
+                    if !self.packages.iter().any(|p| p == pkg) {
+                        self.packages.push(pkg.to_owned());
+                    }
+                }
+            }
+            AppRoutingMode::Bypass => {
+                // In Bypass mode, `packages` lists apps excluded from proxy (routed == false).
+                let should_bypass = match routed {
+                    Some(is_routed) => !is_routed,
+                    None => !self.packages.iter().any(|p| p == pkg),
+                };
+                if should_bypass {
+                    if !self.packages.iter().any(|p| p == pkg) {
+                        self.packages.push(pkg.to_owned());
+                    }
+                } else {
+                    self.packages.retain(|p| p != pkg);
+                }
+            }
+            AppRoutingMode::Allowlist => {
+                // In Allowlist mode, `packages` lists apps routed through proxy (routed == true).
+                let should_route =
+                    routed.unwrap_or_else(|| !self.packages.iter().any(|p| p == pkg));
+                if should_route {
+                    if !self.packages.iter().any(|p| p == pkg) {
+                        self.packages.push(pkg.to_owned());
+                    }
+                } else {
+                    self.packages.retain(|p| p != pkg);
+                }
+            }
+        }
+        self.sanitize();
     }
 }
 
@@ -118,14 +196,15 @@ impl Default for ProxyAdvancedConfig {
     fn default() -> Self {
         Self {
             ipv6: true,
-            tun_stack: TunStack::Gvisor,
+            tun_stack: TunStack::Mixed,
             unified_delay: true,
             tcp_concurrent: true,
             dns_enhanced_mode: DnsEnhancedMode::FakeIp,
-            sniff_enabled: false,
+            sniff_enabled: true,
             allow_lan: false,
             log_level: CoreLogLevel::Warning,
             mixed_port: DEFAULT_MIXED_PORT,
+            quic_mode: QuicMode::Reject,
         }
     }
 }
@@ -164,6 +243,9 @@ impl ProxyAdvancedConfig {
         }
         if let Some(v) = patch.mixed_port {
             self.mixed_port = v;
+        }
+        if let Some(v) = patch.quic_mode {
+            self.quic_mode = v;
         }
         self.sanitize();
     }
@@ -263,6 +345,21 @@ pub fn sanitize_ssids(raw: &[String]) -> Vec<String> {
     for entry in raw {
         let trimmed = entry.trim();
         if !trimmed.is_empty() && !cleaned.iter().any(|existing: &String| existing == trimmed) {
+            cleaned.push(trimmed.to_owned());
+        }
+    }
+    cleaned
+}
+
+/// Trims whitespace, discards empty or invalid entries, and deduplicates Android package names.
+pub fn sanitize_packages(raw: &[String]) -> Vec<String> {
+    let mut cleaned = Vec::with_capacity(raw.len());
+    for entry in raw {
+        let trimmed = entry.trim();
+        if !trimmed.is_empty()
+            && !trimmed.chars().any(char::is_whitespace)
+            && !cleaned.iter().any(|existing: &String| existing == trimmed)
+        {
             cleaned.push(trimmed.to_owned());
         }
     }

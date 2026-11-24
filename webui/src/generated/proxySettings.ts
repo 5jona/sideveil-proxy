@@ -16,6 +16,16 @@ export type CoreLogLevel = 'silent' | 'error' | 'warning' | 'info' | 'debug';
 
 export const CORE_LOG_LEVEL_VALUES = ['silent', 'error', 'warning', 'info', 'debug'] as const;
 
+/** Outbound QUIC (udp/443) handling policy for fast HTTP/2 TCP fallback. */
+export type QuicMode = 'reject' | 'allow';
+
+export const QUIC_MODE_VALUES = ['reject', 'allow'] as const;
+
+/** Per-application split-tunneling enforcement mode. */
+export type AppRoutingMode = 'off' | 'bypass' | 'allowlist';
+
+export const APP_ROUTING_MODE_VALUES = ['off', 'bypass', 'allowlist'] as const;
+
 /** Detected network environment for OpenClash-aware smart proxy auto-toggle. */
 export type SmartNetworkEnv = 'openclash' | 'trusted_wifi' | 'external' | 'unknown';
 
@@ -37,6 +47,25 @@ export interface ProxyAdvancedConfig {
   allowLan: boolean;
   logLevel: CoreLogLevel;
   mixedPort: number;
+  quicMode: QuicMode;
+}
+
+/** Per-application split-tunneling configuration. */
+export interface AppRoutingConfig {
+  mode: AppRoutingMode;
+  packages: string[];
+}
+
+/** Replace the per-app split-tunneling mode and package list. */
+export interface SetAppRoutingParams {
+  mode: AppRoutingMode;
+  packages: string[];
+}
+
+/** Toggle or explicitly set whether an Android package is routed through the proxy. */
+export interface ToggleAppPackageParams {
+  packageName: string;
+  routed?: boolean;
 }
 
 /** OpenClash-aware smart proxy auto-toggle preferences. */
@@ -57,11 +86,12 @@ export interface SmartToggleRuntimeState {
   reason?: string;
 }
 
-/** Combined advanced proxy settings and smart auto-toggle snapshot. */
+/** Combined advanced proxy settings, per-app split-tunneling, and smart auto-toggle snapshot. */
 export interface ProxySettingsResponse {
   advanced: ProxyAdvancedConfig;
   smartToggle: SmartToggleConfig;
   smartState: SmartToggleRuntimeState;
+  appRouting: AppRoutingConfig;
 }
 
 /** Partial or full update payload for ProxyAdvancedConfig. */
@@ -75,6 +105,7 @@ export interface UpdateAdvancedConfigParams {
   allowLan?: boolean;
   logLevel?: CoreLogLevel;
   mixedPort?: number;
+  quicMode?: QuicMode;
 }
 
 /** Partial or full update payload for SmartToggleConfig. */

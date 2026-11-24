@@ -1,13 +1,17 @@
 /**
- * Advanced OpenClash-style proxy configuration and smart environment auto-toggle action hook.
+ * Advanced OpenClash-style proxy configuration, per-app split-tunneling,
+ * and smart environment auto-toggle action hook.
  */
 
 import { type RefObject, useCallback, useState } from 'react';
+import { isPackageRouted } from './appRoutingHelpers.ts';
 import { formatProxyError } from './errors.ts';
 import {
   PROXY_DEFAULTS,
   type ProxySettingsResponse,
+  type SetAppRoutingParams,
   type SmartNetworkEnv,
+  type ToggleAppPackageParams,
   type UpdateAdvancedConfigParams,
   type UpdateSmartToggleParams,
 } from './types.ts';
@@ -16,14 +20,15 @@ import {
 export const INITIAL_PROXY_SETTINGS: ProxySettingsResponse = {
   advanced: {
     ipv6: true,
-    tunStack: 'gvisor',
+    tunStack: 'mixed',
     unifiedDelay: true,
     tcpConcurrent: true,
     dnsEnhancedMode: 'fake-ip',
-    sniffEnabled: false,
+    sniffEnabled: true,
     allowLan: false,
     logLevel: 'warning',
     mixedPort: PROXY_DEFAULTS.DEFAULT_MIXED_PORT,
+    quicMode: 'reject',
   },
   smartToggle: {
     enabled: false,
@@ -36,6 +41,10 @@ export const INITIAL_PROXY_SETTINGS: ProxySettingsResponse = {
   smartState: {
     environment: 'unknown',
     autoPaused: false,
+  },
+  appRouting: {
+    mode: 'off',
+    packages: [],
   },
 };
 
@@ -60,10 +69,13 @@ export interface SettingsActionDeps {
   updateAdvancedConfig: (params: UpdateAdvancedConfigParams) => Promise<ProxySettingsResponse>;
   updateSmartToggle: (params: UpdateSmartToggleParams) => Promise<ProxySettingsResponse>;
   evaluateSmartToggle: () => Promise<ProxySettingsResponse>;
+  setAppRouting: (params: SetAppRoutingParams) => Promise<ProxySettingsResponse>;
+  toggleAppPackage: (params: ToggleAppPackageParams) => Promise<ProxySettingsResponse>;
 }
 
 /**
- * Manages persisted OpenClash-style advanced config, smart toggle rules, and on-demand detection.
+ * Manages persisted OpenClash-style advanced config, per-app split-tunneling,
+ * smart toggle rules, and on-demand environment detection.
  */
 export function useProxySettingsActions({
   mountedRef,
@@ -73,15 +85,21 @@ export function useProxySettingsActions({
   updateAdvancedConfig,
   updateSmartToggle,
   evaluateSmartToggle,
+  setAppRouting,
+  toggleAppPackage,
 }: SettingsActionDeps) {
   const [settings, setSettings] = useState<ProxySettingsResponse>(INITIAL_PROXY_SETTINGS);
   const [savingAdvanced, setSavingAdvanced] = useState(false);
   const [savingSmartToggle, setSavingSmartToggle] = useState(false);
+  const [savingAppRouting, setSavingAppRouting] = useState(false);
   const [evaluatingSmart, setEvaluatingSmart] = useState(false);
 
   const applySettings = useCallback((next: ProxySettingsResponse | null | undefined) => {
     if (!next?.advanced || !next?.smartToggle || !next?.smartState) return;
-    setSettings(next);
+    setSettings({
+      ...next,
+      appRouting: next.appRouting ?? { mode: 'off', packages: [] },
+    });
   }, []);
 
   const handleUpdateAdvancedConfig = useCallback(
@@ -147,14 +165,60 @@ export function useProxySettingsActions({
     }
   }, [applySettings, evaluateSmartToggle, mountedRef, pushToast, refreshStatus, triggerHaptic]);
 
+  const handleSetAppRouting = useCallback(
+    async (params: SetAppRoutingParams, toastMessage?: string) => {
+      void triggerHaptic('click');
+      setSavingAppRouting(true);
+      try {
+        const res = await setAppRouting(params);
+        if (!mountedRef.current) return;
+        applySettings(res);
+        if (toastMessage) {
+          pushToast(toastMessage, 'success');
+        }
+      } catch (err) {
+        if (mountedRef.current) pushToast(formatProxyError(err), 'danger');
+      } finally {
+        if (mountedRef.current) setSavingAppRouting(false);
+      }
+    },
+    [applySettings, mountedRef, pushToast, setAppRouting, triggerHaptic],
+  );
+
+  const handleToggleAppPackage = useCallback(
+    async (packageName: string, routed?: boolean) => {
+      const trimmed = packageName.trim();
+      if (!trimmed) return;
+      void triggerHaptic('tick');
+      setSavingAppRouting(true);
+      try {
+        const res = await toggleAppPackage(
+          routed !== undefined ? { packageName: trimmed, routed } : { packageName: trimmed },
+        );
+        if (!mountedRef.current) return;
+        applySettings(res);
+        const nowRouted = isPackageRouted(res.appRouting, trimmed);
+        pushToast(nowRouted ? `已将 ${trimmed} 切回代理` : `已将 ${trimmed} 设为直连`, 'success');
+      } catch (err) {
+        if (mountedRef.current) pushToast(formatProxyError(err), 'danger');
+      } finally {
+        if (mountedRef.current) setSavingAppRouting(false);
+      }
+    },
+    [applySettings, mountedRef, pushToast, toggleAppPackage, triggerHaptic],
+  );
+
   return {
     settings,
     savingAdvanced,
     savingSmartToggle,
+    savingAppRouting,
     evaluatingSmart,
     applySettings,
     handleUpdateAdvancedConfig,
     handleUpdateSmartToggle,
     handleEvaluateSmartToggle,
+    handleSetAppRouting,
+    handleToggleAppPackage,
   };
 }

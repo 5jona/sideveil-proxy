@@ -10,8 +10,11 @@ const ERROR_MESSAGE_RULES: readonly [RegExp, string][] = [
   [/external controller did not become ready/i, 'Mihomo 内核启动超时，请稍后重试'],
   [/failed to spawn mihomo/i, 'Mihomo 内核启动失败'],
   [/subscription not found/i, '未找到对应的订阅配置'],
-  [/subscription name is required/i, '订阅名称不能为空'],
-  [/either url or rawYaml/i, '请提供订阅链接或 YAML 内容'],
+  [/subscription name (?:is required|cannot be empty)/i, '订阅名称不能为空'],
+  [/subscription url cannot be empty/i, '订阅链接不能为空'],
+  [/at least one of name or url/i, '请至少修改订阅名称或链接'],
+  [/either url or rawYaml/i, '请提供订阅链接或配置内容'],
+  [/valid android packagename/i, '请输入有效的 Android 应用包名'],
 ];
 
 /**

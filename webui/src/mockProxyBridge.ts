@@ -1,8 +1,9 @@
 /**
- * Browser preview mock JSON-RPC 2.0 handler implementing all 19 SideVeil Proxy methods.
+ * Browser preview mock JSON-RPC 2.0 handler implementing all 26 SideVeil Proxy methods.
  */
 
 import type { MockRpcHandler } from '@gojona/bridge';
+import { applyToggleAppPackage, sanitizePackageList } from './appRoutingHelpers.ts';
 import {
   applyMockAdvancedConfig,
   applyMockSmartToggle,
@@ -17,7 +18,18 @@ import {
   redactDisplayUrl,
   syntheticDelayForNode,
 } from './mockProxyFixtures.ts';
-import { PROXY_METHODS, type ProxyRpcMethodMap, type SubscriptionSummary } from './types.ts';
+import {
+  buildMockDiagnostics,
+  buildMockTraffic,
+  createInitialMockConnections,
+  filterMockConnections,
+} from './mockProxyTelemetry.ts';
+import {
+  APP_ROUTING_MODE_VALUES,
+  PROXY_METHODS,
+  type ProxyRpcMethodMap,
+  type SubscriptionSummary,
+} from './types.ts';
 
 type ProxyRpcHandlers = {
   [M in keyof ProxyRpcMethodMap]: (
@@ -35,12 +47,14 @@ export function createMockProxyHandlers(): MockProxyHandlers {
   const now = Date.now();
   let subSeq = 3;
   let probeTick = 1;
+  let trafficTick = 1;
   let groupsUpdatedAtMs = now;
 
   const status = createInitialMockStatus();
   const settings = createInitialMockSettings();
   let subscriptions = createInitialMockSubscriptions(now);
   const groups = createInitialMockGroups();
+  let connections = createInitialMockConnections();
 
   const applyNodeDelay = (nodeName: string, delayMs: number): void => {
     for (const group of groups) {
@@ -71,6 +85,7 @@ export function createMockProxyHandlers(): MockProxyHandlers {
         if (p.enabled) {
           status.fallbackActive = false;
           delete status.lastError;
+          if (connections.length === 0) connections = createInitialMockConnections();
         }
       }
       return cloneStatus(status);
@@ -147,6 +162,62 @@ export function createMockProxyHandlers(): MockProxyHandlers {
       return cloneSettings(settings);
     },
 
+    [PROXY_METHODS.PROXY_SET_APP_ROUTING]: (p) => {
+      if (p?.mode && APP_ROUTING_MODE_VALUES.includes(p.mode)) {
+        settings.appRouting.mode = p.mode;
+      }
+      if (Array.isArray(p?.packages)) {
+        settings.appRouting.packages = sanitizePackageList(p.packages);
+      }
+      return cloneSettings(settings);
+    },
+
+    [PROXY_METHODS.PROXY_TOGGLE_APP_PACKAGE]: (p) => {
+      const pkg = typeof p?.packageName === 'string' ? p.packageName.trim() : '';
+      if (!pkg || /\s/.test(pkg)) {
+        throw new Error('valid Android packageName is required');
+      }
+      settings.appRouting = applyToggleAppPackage(settings.appRouting, pkg, p?.routed);
+      return cloneSettings(settings);
+    },
+
+    [PROXY_METHODS.PROXY_CLOSE_CONNECTIONS]: () => {
+      connections = [];
+      return { closed: true };
+    },
+
+    [PROXY_METHODS.PROXY_GET_TRAFFIC]: () => {
+      trafficTick += 1;
+      return buildMockTraffic(status.running, connections.length, trafficTick);
+    },
+
+    [PROXY_METHODS.PROXY_LIST_CONNECTIONS]: (p) =>
+      filterMockConnections(connections, status.running, p),
+
+    [PROXY_METHODS.PROXY_RUN_DIAGNOSTICS]: () =>
+      buildMockDiagnostics(status.running, status.routingMode, settings.advanced.ipv6),
+
+    [PROXY_METHODS.PROXY_UPDATE_SUBSCRIPTION]: (p) => {
+      const id = typeof p?.id === 'string' ? p.id : '';
+      const target = subscriptions.find((item) => item.id === id);
+      if (!target) throw new Error('subscription not found');
+      const newName = typeof p?.name === 'string' ? p.name.trim() : undefined;
+      const newUrl = typeof p?.url === 'string' ? p.url.trim() : undefined;
+      if (newName !== undefined && !newName) throw new Error('subscription name cannot be empty');
+      if (newUrl !== undefined && !newUrl) throw new Error('subscription URL cannot be empty');
+      if (newName === undefined && newUrl === undefined) {
+        throw new Error('at least one of name or url must be provided');
+      }
+      if (newName !== undefined) target.name = newName;
+      if (newUrl !== undefined) {
+        target.hasRemoteUrl = true;
+        target.displayUrl = redactDisplayUrl(newUrl) ?? target.displayUrl;
+        delete target.lastError;
+      }
+      target.updatedAtMs = Date.now();
+      return { subscription: cloneSubscription(target) };
+    },
+
     [PROXY_METHODS.SUBSCRIPTION_LIST]: () => buildSubList(),
 
     [PROXY_METHODS.SUBSCRIPTION_IMPORT]: (p) => {
@@ -163,7 +234,7 @@ export function createMockProxyHandlers(): MockProxyHandlers {
         name: rawName,
         hasRemoteUrl,
         nodeCount: 5,
-        groupCount: 3,
+        groupCount: 4,
         updatedAtMs: Date.now(),
         ...(displayUrl !== undefined ? { displayUrl } : {}),
         ...(hasRemoteUrl
@@ -178,8 +249,15 @@ export function createMockProxyHandlers(): MockProxyHandlers {
           : {}),
       };
       subscriptions = [...subscriptions, created];
-      status.activeSubscriptionId = created.id;
-      return { subscription: cloneSubscription(created), activeId: created.id };
+      if (p?.activate !== false) {
+        status.activeSubscriptionId = created.id;
+      }
+      return {
+        subscription: cloneSubscription(created),
+        ...(status.activeSubscriptionId !== undefined
+          ? { activeId: status.activeSubscriptionId }
+          : {}),
+      };
     },
 
     [PROXY_METHODS.SUBSCRIPTION_REFRESH]: (p) => {
@@ -290,6 +368,7 @@ export function createMockProxyHandlers(): MockProxyHandlers {
       return { panel: { themeId: 'coloros-glass', colorMode: 'system' } };
     }
     if (method === 'haptics.trigger') return { ok: true };
+    if (method === 'clipboard.get') return { text: 'https://sub.example.invalid/clash' };
     return onMockPluginInvoke(method, params);
   };
 

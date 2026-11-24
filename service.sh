@@ -131,16 +131,58 @@ else
     log_info "Immediate start requested (--now). Initializing SideVeil Proxy supervisor..."
 fi
 
+compute_plugin_stamp() {
+    src_root="$1"
+    if command -v sha256sum >/dev/null 2>&1; then
+        hash_cmd="sha256sum"
+    elif command -v md5sum >/dev/null 2>&1; then
+        hash_cmd="md5sum"
+    else
+        hash_cmd="cksum"
+    fi
+    {
+        [ -f "${MODDIR}/module.prop" ] && "$hash_cmd" "${MODDIR}/module.prop" 2>/dev/null
+        (
+            cd "$src_root" 2>/dev/null && find . -type f | sort | while IFS= read -r rel; do
+                "$hash_cmd" "$rel" 2>/dev/null
+            done
+        )
+    } | "$hash_cmd" 2>/dev/null | awk '{print $1}'
+}
+
+sync_plugin_if_needed() {
+    if [ ! -d "${MODDIR}/plugin" ]; then
+        return 0
+    fi
+    stamp_file="${PLUGIN_DIR}/.sync-stamp"
+    desired_stamp="$(compute_plugin_stamp "${MODDIR}/plugin" || true)"
+    current_stamp="$(cat "$stamp_file" 2>/dev/null || true)"
+
+    if [ ! -f "${PLUGIN_DIR}/manifest.json" ] \
+        || [ ! -f "${PLUGIN_DIR}/web/index.html" ] \
+        || [ -z "$desired_stamp" ] \
+        || [ "$desired_stamp" != "$current_stamp" ]; then
+        log_info "Syncing plugin bundle to ${PLUGIN_DIR} (stamp=${desired_stamp:-unknown})..."
+        if [ -d "${MODDIR}/plugin/web" ]; then
+            rm -rf "${PLUGIN_DIR}/web/assets"
+            rm -rf "${PLUGIN_DIR}/web"
+        fi
+        cp -rf "${MODDIR}/plugin"/* "${PLUGIN_DIR}/"
+        printf '%s\n' "$desired_stamp" > "$stamp_file"
+        chown -R 0:1000 "$PLUGIN_DIR"
+        find "$PLUGIN_DIR" -type d -exec chmod 0755 {} +
+        find "$PLUGIN_DIR" -type f -exec chmod 0644 {} +
+    fi
+}
+
 mkdir -p "$PLUGIN_DIR" "$DATA_DIR" "$RUN_DIR" "$ROOT_RUN_DIR"
 chown 0:0 "$DATA_DIR"
 chmod 0700 "$DATA_DIR"
 
-if [ ! -f "${PLUGIN_DIR}/manifest.json" ] && [ -d "${MODDIR}/plugin" ]; then
-    log_info "Syncing missing plugin files to ${PLUGIN_DIR}..."
-    cp -rf "${MODDIR}/plugin"/* "${PLUGIN_DIR}/"
-    chown -R 0:1000 "$PLUGIN_DIR"
-    find "$PLUGIN_DIR" -type d -exec chmod 0755 {} +
-    find "$PLUGIN_DIR" -type f -exec chmod 0644 {} +
+sync_plugin_if_needed
+
+if [ -x /data/adb/modules/sideveil/bin/sideveil-ctl ]; then
+    /data/adb/modules/sideveil/bin/sideveil-ctl plugins grant sideveil.proxy --all-pending >/dev/null 2>&1 || true
 fi
 
 if [ ! -x "$DAEMON_BIN" ]; then

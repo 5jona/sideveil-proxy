@@ -1,14 +1,19 @@
 //! Async HTTP subscription fetcher using a shared client, ClashMeta User-Agent,
-//! redirect URL re-validation, and streaming response byte-cap.
+//! redirect URL re-validation, streaming response byte-cap, and `SO_MARK` direct-bypass recovery.
+
+mod bypass_relay;
 
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use proxy_core::PLUGIN_ID;
 use proxy_core::subscription::{parse_user_info, validate_subscription_url};
 use proxy_core::types::SubscriptionUserInfo;
-use reqwest::Client;
 use reqwest::redirect::Policy;
+use reqwest::{Client, Proxy};
 use thiserror::Error;
+
+use self::bypass_relay::BypassRelay;
 
 const MAX_SUBSCRIPTION_BYTES: usize = 8 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 10;
@@ -37,31 +42,34 @@ pub enum FetchError {
     InvalidUtf8,
 }
 
-/// Downloaded ClashMeta subscription YAML payload and optional `Subscription-Userinfo` header data.
+/// Downloaded ClashMeta subscription payload and optional `Subscription-Userinfo` header data.
 #[derive(Debug, Clone)]
 pub struct FetchedSubscription {
-    /// Raw UTF-8 ClashMeta YAML document.
+    /// Raw UTF-8 ClashMeta YAML or Base64/URI subscription document.
     pub raw_yaml: String,
     /// Traffic quota and expiration info extracted from the `Subscription-Userinfo` HTTP header.
     pub user_info: Option<SubscriptionUserInfo>,
 }
 
+fn redirect_policy() -> Policy {
+    Policy::custom(|attempt| {
+        if attempt.previous().len() >= MAX_REDIRECTS {
+            return attempt.error("too many redirects");
+        }
+        if let Err(err) = validate_subscription_url(attempt.url().as_str()) {
+            return attempt.error(format!("redirect target rejected: {err}"));
+        }
+        attempt.follow()
+    })
+}
+
 fn shared_http_client() -> Result<&'static Client, FetchError> {
     static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
     let res = CLIENT.get_or_init(|| {
-        let redirect_policy = Policy::custom(|attempt| {
-            if attempt.previous().len() >= MAX_REDIRECTS {
-                return attempt.error("too many redirects");
-            }
-            if let Err(err) = validate_subscription_url(attempt.url().as_str()) {
-                return attempt.error(format!("redirect target rejected: {err}"));
-            }
-            attempt.follow()
-        });
         Client::builder()
             .user_agent(CLASH_META_USER_AGENT)
             .timeout(Duration::from_secs(15))
-            .redirect(redirect_policy)
+            .redirect(redirect_policy())
             .build()
             .map_err(|e| e.to_string())
     });
@@ -69,10 +77,53 @@ fn shared_http_client() -> Result<&'static Client, FetchError> {
         .map_err(|msg| FetchError::ClientInit(msg.clone()))
 }
 
-/// Downloads a remote subscription YAML from `url` with an 8 MiB streaming size cap
+/// Downloads a remote subscription from `url` with an 8 MiB streaming size cap
 /// and strict redirect target validation.
-pub async fn fetch_subscription(url: &str) -> Result<FetchedSubscription, FetchError> {
-    fetch_subscription_with_limit(url, MAX_SUBSCRIPTION_BYTES).await
+///
+/// When `allow_direct_fallback` is `true` (e.g. proxy core is currently active) and the
+/// primary request fails, retries over a direct socket marked with `SO_MARK = 0x00200000`
+/// so users can recover subscriptions even when the active proxy node is dead.
+pub async fn fetch_subscription(
+    url: &str,
+    allow_direct_fallback: bool,
+) -> Result<FetchedSubscription, FetchError> {
+    match fetch_subscription_with_limit(url, MAX_SUBSCRIPTION_BYTES).await {
+        Ok(fetched) => Ok(fetched),
+        Err(primary_err) if allow_direct_fallback && should_try_direct_fallback(&primary_err) => {
+            eprintln!(
+                "[{PLUGIN_ID}] primary subscription fetch failed ({primary_err}); retrying via direct SO_MARK bypass"
+            );
+            fetch_via_direct_bypass(url, MAX_SUBSCRIPTION_BYTES)
+                .await
+                .or(Err(primary_err))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+const fn should_try_direct_fallback(err: &FetchError) -> bool {
+    matches!(err, FetchError::Http(_) | FetchError::Status(_))
+}
+
+async fn fetch_via_direct_bypass(
+    url: &str,
+    max_bytes: usize,
+) -> Result<FetchedSubscription, FetchError> {
+    validate_subscription_url(url).map_err(|e| FetchError::InvalidUrl(e.to_string()))?;
+    let relay = BypassRelay::start()
+        .await
+        .map_err(|e| FetchError::ClientInit(e.to_string()))?;
+    let proxy = Proxy::all(relay.proxy_url()).map_err(|e| FetchError::ClientInit(e.to_string()))?;
+    let client = Client::builder()
+        .user_agent(CLASH_META_USER_AGENT)
+        .timeout(Duration::from_secs(15))
+        .redirect(redirect_policy())
+        .proxy(proxy)
+        .build()
+        .map_err(|e| FetchError::ClientInit(e.to_string()))?;
+    let res = execute_fetch(&client, url, max_bytes).await;
+    drop(relay);
+    res
 }
 
 async fn fetch_subscription_with_limit(
@@ -80,8 +131,15 @@ async fn fetch_subscription_with_limit(
     max_bytes: usize,
 ) -> Result<FetchedSubscription, FetchError> {
     validate_subscription_url(url).map_err(|e| FetchError::InvalidUrl(e.to_string()))?;
-
     let client = shared_http_client()?;
+    execute_fetch(client, url, max_bytes).await
+}
+
+async fn execute_fetch(
+    client: &Client,
+    url: &str,
+    max_bytes: usize,
+) -> Result<FetchedSubscription, FetchError> {
     let mut resp = client.get(url).send().await?;
     validate_subscription_url(resp.url().as_str())
         .map_err(|e| FetchError::InvalidUrl(e.to_string()))?;
@@ -170,5 +228,19 @@ mod tests {
             err,
             FetchError::Http(_) | FetchError::Status(302) | FetchError::InvalidUrl(_)
         ));
+    }
+
+    #[tokio::test]
+    async fn direct_bypass_relay_fetches_http_payload() {
+        let body = "proxies:\n  - { name: Demo, type: ss, server: 1.2.3.4, port: 443 }\n";
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let url = spawn_mock_http(resp).await;
+        let fetched = fetch_via_direct_bypass(&url, 8192)
+            .await
+            .expect("direct bypass relay fetch");
+        assert_eq!(fetched.raw_yaml, body);
     }
 }

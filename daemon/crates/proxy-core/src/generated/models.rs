@@ -31,6 +31,15 @@ pub enum ProxyRunState {
     Fallback,
 }
 
+/// Status severity for a connectivity diagnostic check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DiagnosticStatus {
+    Ok,
+    Warn,
+    Fail,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionUserInfo {
@@ -147,6 +156,22 @@ pub struct SubscriptionImportParams {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw_yaml: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activate: Option<bool>,
+}
+
+/// Rename or update the remote URL of an existing subscription.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSubscriptionParams {
+    pub id: String,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -234,6 +259,83 @@ pub struct TestGroupDelayParams {
 pub struct TestGroupDelayResponse {
     pub group: String,
     pub delays: BTreeMap<String, Option<u32>>,
+}
+
+/// Outcome of closing active Mihomo connections.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloseConnectionsResponse {
+    pub closed: bool,
+}
+
+/// Live throughput and connection count snapshot from Mihomo.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyTrafficResponse {
+    pub up_bps: u64,
+    pub down_bps: u64,
+    pub up_total: u64,
+    pub down_total: u64,
+    pub active_connections: u32,
+}
+
+/// Compact summary of an active Mihomo connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyConnectionItem {
+    pub id: String,
+    pub host: String,
+    pub network: String,
+    pub rule: String,
+    pub chains: Vec<String>,
+    pub upload: u64,
+    pub download: u64,
+    pub start: String,
+}
+
+/// Optional search and limit filter for active Mihomo connections.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListConnectionsParams {
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// Summarized snapshot of active Mihomo connections.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListConnectionsResponse {
+    pub upload_total: u64,
+    pub download_total: u64,
+    pub total_count: u32,
+    pub connections: Vec<ProxyConnectionItem>,
+}
+
+/// Single structured connectivity or routing diagnostic check result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticCheckItem {
+    pub id: String,
+    pub status: DiagnosticStatus,
+    pub summary: String,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u32>,
+}
+
+/// Structured checklist of Android routing, DNS, geodata, and Google/FCM connectivity checks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticsResponse {
+    pub checked_at_ms: u64,
+    pub items: Vec<DiagnosticCheckItem>,
 }
 
 fn default_nodes_list_response_live() -> bool {

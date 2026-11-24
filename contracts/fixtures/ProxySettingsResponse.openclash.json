@@ -8,7 +8,8 @@
     "sniffEnabled": true,
     "allowLan": true,
     "logLevel": "info",
-    "mixedPort": 7892
+    "mixedPort": 7892,
+    "quicMode": "allow"
   },
   "smartToggle": {
     "enabled": true,
@@ -23,5 +24,9 @@
     "currentSsid": "HomeWifi-5G",
     "autoPaused": true,
     "reason": "OpenClash detected on default gateway"
+  },
+  "appRouting": {
+    "mode": "bypass",
+    "packages": ["com.example.localapp"]
   }
 }

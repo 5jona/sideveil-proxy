@@ -16,6 +16,11 @@ export type ProxyRunState = 'stopped' | 'running' | 'fallback';
 
 export const PROXY_RUN_STATE_VALUES = ['stopped', 'running', 'fallback'] as const;
 
+/** Status severity for a connectivity diagnostic check. */
+export type DiagnosticStatus = 'ok' | 'warn' | 'fail';
+
+export const DIAGNOSTIC_STATUS_VALUES = ['ok', 'warn', 'fail'] as const;
+
 export interface SubscriptionUserInfo {
   uploadBytes: number;
   downloadBytes: number;
@@ -88,6 +93,14 @@ export interface SubscriptionImportParams {
   name: string;
   url?: string;
   rawYaml?: string;
+  activate?: boolean;
+}
+
+/** Rename or update the remote URL of an existing subscription. */
+export interface UpdateSubscriptionParams {
+  id: string;
+  name?: string;
+  url?: string;
 }
 
 export interface SubscriptionImportResponse {
@@ -140,4 +153,59 @@ export interface TestGroupDelayParams {
 export interface TestGroupDelayResponse {
   group: string;
   delays: Record<string, number | null>;
+}
+
+/** Outcome of closing active Mihomo connections. */
+export interface CloseConnectionsResponse {
+  closed: boolean;
+}
+
+/** Live throughput and connection count snapshot from Mihomo. */
+export interface ProxyTrafficResponse {
+  upBps: number;
+  downBps: number;
+  upTotal: number;
+  downTotal: number;
+  activeConnections: number;
+}
+
+/** Compact summary of an active Mihomo connection. */
+export interface ProxyConnectionItem {
+  id: string;
+  host: string;
+  network: string;
+  rule: string;
+  chains: string[];
+  upload: number;
+  download: number;
+  start: string;
+}
+
+/** Optional search and limit filter for active Mihomo connections. */
+export interface ListConnectionsParams {
+  search?: string;
+  limit?: number;
+}
+
+/** Summarized snapshot of active Mihomo connections. */
+export interface ListConnectionsResponse {
+  uploadTotal: number;
+  downloadTotal: number;
+  totalCount: number;
+  connections: ProxyConnectionItem[];
+}
+
+/** Single structured connectivity or routing diagnostic check result. */
+export interface DiagnosticCheckItem {
+  id: string;
+  status: DiagnosticStatus;
+  summary: string;
+  detail?: string;
+  latencyMs?: number;
+}
+
+/** Structured checklist of Android routing, DNS, geodata, and Google/FCM connectivity checks. */
+export interface DiagnosticsResponse {
+  checkedAtMs: number;
+  items: DiagnosticCheckItem[];
 }

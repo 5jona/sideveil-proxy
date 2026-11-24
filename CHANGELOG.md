@@ -5,6 +5,17 @@ All notable changes to SideVeil Proxy (`sideveil.proxy`) are documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-11-25
+
+### Fixed
+
+- Fixed `reload.sh` full-deploy mode to sync `module.prop`, `customize.sh`, and `uninstall.sh` to `/data/adb/modules/sideveil_proxy` so KernelSU module metadata updates without a reboot.
+- Rebuilt the drawer WebUI bundle with `@gojona/ui` rapid tab-swipe fixes and `@gojona/bridge` `WebMessageListener` channel prioritization fixes.
+
+### Changed
+
+- Unified module, Rust daemon, plugin manifest, and WebUI versions to `v0.2.0` (`versionCode=200`) and extended `webui/test/contracts.test.mjs` to enforce the `MAJOR * 10000 + MINOR * 100 + PATCH` `versionCode` formula.
+
 ## [0.1.0] - 2026-11-24
 
 Initial public release of SideVeil Proxy as a standalone KernelSU module and SideVeil drawer plugin (`sideveil.proxy`).
@@ -31,4 +42,5 @@ Initial public release of SideVeil Proxy as a standalone KernelSU module and Sid
   - Standalone KernelSU/APatch/Magisk module builder (`build.sh`), `--ssh` / `--adb` / `--local` hot-reload script (`reload.sh`), `mise` task runner, and GitHub Actions CI & tagged release workflows.
   - Licensed under GNU General Public License v3.0 (`GPL-3.0-only`).
 
+[0.2.0]: https://github.com/5jona/sideveil-proxy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/5jona/sideveil-proxy/releases/tag/v0.1.0

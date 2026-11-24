@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::json;
 use thiserror::Error;
 
+pub use self::views::{RawConnectionsResp, summarize_connections};
 use self::views::{RawProxyEntry, build_group_views, percent_encode_segment};
 
 /// Errors returned by the loopback Mihomo External Controller REST client.
@@ -116,6 +117,7 @@ impl MihomoApiClient {
     pub async fn list_groups(
         &self,
         group_order: &[String],
+        include_global: bool,
     ) -> Result<Vec<ProxyGroupView>, MihomoApiError> {
         let resp = self
             .client
@@ -131,7 +133,42 @@ impl MihomoApiClient {
             });
         }
         let parsed: ProxiesResp = resp.json().await?;
-        Ok(build_group_views(&parsed.proxies, group_order))
+        Ok(build_group_views(
+            &parsed.proxies,
+            group_order,
+            include_global,
+        ))
+    }
+
+    /// Closes all active connections via `DELETE /connections` to flush stale routes.
+    pub async fn close_all_connections(&self) -> Result<(), MihomoApiError> {
+        let resp = self
+            .client
+            .delete(format!("{}/connections", self.base_url))
+            .bearer_auth(&self.secret)
+            .send()
+            .await?;
+        check_empty_ok(resp).await
+    }
+
+    /// Fetches active connections and cumulative traffic counters via `GET /connections`.
+    pub async fn get_connections(&self) -> Result<RawConnectionsResp, MihomoApiError> {
+        let resp = self
+            .client
+            .get(format!("{}/connections", self.base_url))
+            .bearer_auth(&self.secret)
+            .send()
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(MihomoApiError::Status {
+                status: status.as_u16(),
+                body: resp.text().await.unwrap_or_default(),
+            });
+        }
+        resp.json()
+            .await
+            .map_err(|e| MihomoApiError::Parse(e.to_string()))
     }
 
     /// Selects `node` inside strategy `group` via `PUT /proxies/{group}`.

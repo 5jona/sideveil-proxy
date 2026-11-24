@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use proxy_core::groups::{extract_group_order, parse_static_groups};
+use proxy_core::groups::{extract_group_order, parse_static_groups_for_mode};
 use proxy_core::rpc::{
     NodesListResponse, SelectNodeParams, SelectNodeResponse, SetAutoUpdateParams, SetEnabledParams,
     SetModeParams, SetRoutingModeParams, TestDelayParams, TestDelayResponse, TestGroupDelayParams,
@@ -10,12 +10,13 @@ use proxy_core::rpc::{
 };
 use proxy_core::state::load_subscription_yaml;
 use proxy_core::subscription::validate_subscription_url;
-use proxy_core::types::ProxyGroupView;
+use proxy_core::types::{ProxyGroupView, ProxyMode};
 use proxy_core::{DEFAULT_DELAY_TEST_URL, DEFAULT_DELAY_TIMEOUT_MS};
 use serde_json::Value;
 use tokio::sync::MutexGuard;
 
 use super::error::{ControllerError, ControllerResult};
+use super::lifecycle::sync_global_selector_if_direct;
 use super::{ProxyController, now_ms, parse_params, to_value};
 
 pub(super) const MIN_DELAY_TIMEOUT_MS: u32 = 500;
@@ -108,21 +109,32 @@ impl ProxyController {
         Ok(to_value(&status))
     }
 
-    /// Handles `proxy.setMode` by updating the persisted ClashMeta traffic matching mode
-    /// and patching the live Mihomo controller if running.
+    /// Handles `proxy.setMode` by updating the persisted ClashMeta traffic matching mode,
+    /// patching the live Mihomo controller, syncing `GLOBAL` away from `DIRECT`, and flushing
+    /// stale connections.
     pub(super) async fn rpc_set_mode(&self, params: Value) -> ControllerResult<Value> {
         let p: SetModeParams = parse_params(params)?;
-        let (s, api) = {
+        let (s, api, active_sub_id) = {
             let mut g = self.inner.lock().await;
             g.state.proxy_mode = p.mode;
-            (g.state.clone(), g.api.clone())
+            (
+                g.state.clone(),
+                g.api.clone(),
+                g.state.active_subscription_id.clone(),
+            )
         };
         self.persist_state(s).await?;
         if let Some(client) = api {
             client.set_mode(p.mode).await?;
+            if p.mode == ProxyMode::Global {
+                let group_order = self.load_group_order(active_sub_id).await;
+                sync_global_selector_if_direct(&client, &group_order).await;
+            }
+            let _ = client.close_all_connections().await;
         }
         let status = self.get_status().await;
         self.emit_status(&status);
+        self.emit_current_groups().await;
         Ok(to_value(&status))
     }
 
@@ -162,17 +174,33 @@ impl ProxyController {
         Ok(to_value(&status))
     }
 
+    async fn load_group_order(&self, active_sub_id: Option<String>) -> Vec<String> {
+        let Some(id) = active_sub_id else {
+            return Vec::new();
+        };
+        let data_dir = self.data_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            load_subscription_yaml(&data_dir, &id)
+                .ok()
+                .map(|raw| extract_group_order(&raw))
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default()
+    }
+
     /// Loads current strategy groups from the live Mihomo REST API when running,
     /// or parses static preview groups from the active subscription YAML on disk.
     pub(super) async fn load_current_groups(
         &self,
     ) -> ControllerResult<(Vec<ProxyGroupView>, bool)> {
-        let (api, active_sub_id, selected_nodes) = {
+        let (api, active_sub_id, selected_nodes, include_global) = {
             let guard = self.inner.lock().await;
             (
                 guard.api.clone(),
                 guard.state.active_subscription_id.clone(),
                 guard.state.selected_nodes.clone(),
+                guard.state.proxy_mode == ProxyMode::Global,
             )
         };
         let raw_yaml = if let Some(id) = active_sub_id {
@@ -190,12 +218,12 @@ impl ProxyController {
                 .as_deref()
                 .map(extract_group_order)
                 .unwrap_or_default();
-            let groups = client.list_groups(&group_order).await?;
+            let groups = client.list_groups(&group_order, include_global).await?;
             return Ok((groups, true));
         }
 
         if let Some(yaml) = raw_yaml {
-            let groups = parse_static_groups(&yaml, &selected_nodes)?;
+            let groups = parse_static_groups_for_mode(&yaml, &selected_nodes, include_global)?;
             return Ok((groups, false));
         }
 
@@ -232,6 +260,7 @@ impl ProxyController {
         };
         if let Some(client) = api {
             client.select_node(&p.group, &p.node).await?;
+            let _ = client.close_all_connections().await;
         }
         let s = self
             .mutate_state(|g| {

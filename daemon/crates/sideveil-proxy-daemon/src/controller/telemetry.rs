@@ -1,0 +1,116 @@
+//! Live traffic, active connection listing/flushing, and connectivity diagnostics RPC handlers.
+
+use std::time::Instant;
+
+use proxy_core::rpc::{
+    CloseConnectionsResponse, ListConnectionsParams, ListConnectionsResponse, ProxyTrafficResponse,
+};
+use serde_json::Value;
+
+use super::error::ControllerResult;
+use super::{ProxyController, parse_params, to_value};
+use crate::diagnostics::run_diagnostics;
+use crate::mihomo_api::summarize_connections;
+
+const DEFAULT_CONNECTIONS_LIMIT: usize = 100;
+const MAX_CONNECTIONS_LIMIT: usize = 200;
+
+impl ProxyController {
+    /// Handles `proxy.closeConnections` by flushing all active Mihomo connections.
+    pub(super) async fn rpc_close_connections(&self) -> ControllerResult<Value> {
+        let api = self.inner.lock().await.api.clone();
+        let Some(client) = api else {
+            return Ok(to_value(&CloseConnectionsResponse { closed: false }));
+        };
+        client.close_all_connections().await?;
+        Ok(to_value(&CloseConnectionsResponse { closed: true }))
+    }
+
+    /// Handles `proxy.getTraffic` by computing live throughput and active connection counts
+    /// from Mihomo's `GET /connections` counters.
+    pub(super) async fn rpc_get_traffic(&self) -> ControllerResult<Value> {
+        let api = self.inner.lock().await.api.clone();
+        let Some(client) = api else {
+            return Ok(to_value(&ProxyTrafficResponse::default()));
+        };
+        let raw = client.get_connections().await?;
+        let active_connections = raw
+            .connections
+            .as_ref()
+            .and_then(|list| u32::try_from(list.len()).ok())
+            .unwrap_or(0);
+        let now = Instant::now();
+
+        let (up_bps, down_bps) = {
+            let mut g = self.inner.lock().await;
+            let rates = match g.last_traffic_sample {
+                Some((prev_at, prev_up, prev_down)) => {
+                    let elapsed_ms = now.duration_since(prev_at).as_millis() as u64;
+                    if elapsed_ms >= 100 {
+                        let up_delta = raw.upload_total.saturating_sub(prev_up);
+                        let down_delta = raw.download_total.saturating_sub(prev_down);
+                        (
+                            up_delta.saturating_mul(1000) / elapsed_ms,
+                            down_delta.saturating_mul(1000) / elapsed_ms,
+                        )
+                    } else {
+                        (0, 0)
+                    }
+                }
+                None => (0, 0),
+            };
+            g.last_traffic_sample = Some((now, raw.upload_total, raw.download_total));
+            rates
+        };
+
+        Ok(to_value(&ProxyTrafficResponse {
+            up_bps,
+            down_bps,
+            up_total: raw.upload_total,
+            down_total: raw.download_total,
+            active_connections,
+        }))
+    }
+
+    /// Handles `proxy.listConnections` with optional case-insensitive search and limit cap.
+    pub(super) async fn rpc_list_connections(&self, params: Value) -> ControllerResult<Value> {
+        let p: ListConnectionsParams = if params.is_null() {
+            ListConnectionsParams::default()
+        } else {
+            parse_params(params)?
+        };
+        let api = self.inner.lock().await.api.clone();
+        let Some(client) = api else {
+            return Ok(to_value(&ListConnectionsResponse::default()));
+        };
+        let limit = p.limit.map_or(DEFAULT_CONNECTIONS_LIMIT, |v| {
+            (v as usize).clamp(1, MAX_CONNECTIONS_LIMIT)
+        });
+        let raw = client.get_connections().await?;
+        let summary = summarize_connections(raw, p.search.as_deref(), limit);
+        Ok(to_value(&summary))
+    }
+
+    /// Handles `proxy.runDiagnostics` by running all Android routing, DNS, GeoData, and
+    /// Google/FCM connectivity probes concurrently.
+    pub(super) async fn rpc_run_diagnostics(&self) -> Value {
+        let (mixed_port, running, routing_mode, ipv6_enabled) = {
+            let g = self.inner.lock().await;
+            (
+                g.state.mixed_port,
+                g.proc.is_some(),
+                g.state.routing_mode,
+                g.state.advanced.ipv6,
+            )
+        };
+        let report = run_diagnostics(
+            &self.data_dir,
+            mixed_port,
+            running,
+            routing_mode,
+            ipv6_enabled,
+        )
+        .await;
+        to_value(&report)
+    }
+}

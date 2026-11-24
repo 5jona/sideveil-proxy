@@ -2,7 +2,7 @@
  * Pure immutable state transitions and delay sorting helpers for strategy groups and proxy nodes.
  */
 
-import { isLeafProxyProtocol } from './protocolBadges.ts';
+import { formatProtocolBadge, isLeafProxyProtocol } from './protocolBadges.ts';
 import type { ProxyGroupView, ProxyNodeView } from './types.ts';
 
 export { formatProxyError } from './errors.ts';
@@ -116,6 +116,42 @@ function sortableDelayValue(node: ProxyNodeView): number {
     return Number.POSITIVE_INFINITY;
   }
   return node.delayMs;
+}
+
+/**
+ * Returns `true` when a live node has timed out or is marked unreachable.
+ */
+export function isNodeUnavailable(node: ProxyNodeView): boolean {
+  return !node.alive || (node.delayMs != null && node.delayMs <= 0);
+}
+
+/**
+ * Filters nodes by search query (matching name, raw protocol, or formatted badge) and optionally
+ * hides timed-out/unavailable nodes while live telemetry is active.
+ */
+export function filterNodes(
+  nodes: readonly ProxyNodeView[],
+  searchQuery: string,
+  hideUnavailable: boolean,
+  isLive: boolean,
+): readonly ProxyNodeView[] {
+  const needle = searchQuery.trim().toLowerCase();
+  const shouldFilterUnavailable = isLive && hideUnavailable;
+  if (!needle && !shouldFilterUnavailable) {
+    return nodes;
+  }
+  return nodes.filter((node) => {
+    if (shouldFilterUnavailable && isNodeUnavailable(node)) {
+      return false;
+    }
+    if (!needle) return true;
+    const badge = formatProtocolBadge(node.protocol).toLowerCase();
+    return (
+      node.name.toLowerCase().includes(needle) ||
+      node.protocol.toLowerCase().includes(needle) ||
+      badge.includes(needle)
+    );
+  });
 }
 
 /**

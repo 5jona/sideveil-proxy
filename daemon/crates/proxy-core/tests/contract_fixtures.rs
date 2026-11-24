@@ -5,9 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use proxy_core::rpc::{
-    NodesListResponse, ProxySettingsResponse, SelectNodeResponse, SubscriptionImportResponse,
-    SubscriptionListResponse, SubscriptionRefreshResponse, TestDelayResponse,
-    TestGroupDelayResponse,
+    DiagnosticsResponse, ListConnectionsResponse, NodesListResponse, ProxySettingsResponse,
+    ProxyTrafficResponse, SelectNodeResponse, SubscriptionImportResponse, SubscriptionListResponse,
+    SubscriptionRefreshResponse, TestDelayResponse, TestGroupDelayResponse,
 };
 use proxy_core::types::{
     ProxyAdvancedConfig, ProxyRunState, ProxyStatusResponse, SmartNetworkEnv,
@@ -98,6 +98,15 @@ fn golden_positive_fixtures_round_trip_losslessly() {
         SmartNetworkEnv::Openclash
     );
     assert!(openclash_settings.smart_state.auto_paused);
+
+    let traffic: ProxyTrafficResponse = assert_round_trip("ProxyTrafficResponse.ok.json");
+    assert_eq!(traffic.active_connections, 14);
+
+    let conns: ListConnectionsResponse = assert_round_trip("ListConnectionsResponse.ok.json");
+    assert_eq!(conns.connections.len(), 1);
+
+    let diag: DiagnosticsResponse = assert_round_trip("DiagnosticsResponse.ok.json");
+    assert_eq!(diag.items.len(), 2);
 }
 
 #[test]

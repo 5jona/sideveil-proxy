@@ -56,6 +56,7 @@ fn atomic_state_and_yaml_round_trip() {
             ..ProxyAdvancedConfig::default()
         },
         smart_toggle: SmartToggleConfig::default(),
+        app_routing: AppRoutingConfig::default(),
     };
 
     save_state(&dir, &state).expect("save state");
@@ -132,7 +133,10 @@ fn legacy_state_migrates_defaults_and_sanitizes_bounds() {
     let loaded = load_state(&dir).expect("load legacy state");
     assert_eq!(loaded.mixed_port, 7895);
     assert_eq!(loaded.advanced.mixed_port, 7895);
-    assert_eq!(loaded.advanced.tun_stack, crate::types::TunStack::Gvisor);
+    assert_eq!(loaded.advanced.tun_stack, crate::types::TunStack::Mixed);
+    assert!(loaded.advanced.sniff_enabled);
+    assert_eq!(loaded.advanced.quic_mode, crate::types::QuicMode::Reject);
+    assert_eq!(loaded.app_routing.mode, crate::types::AppRoutingMode::Off);
     assert!(!loaded.smart_toggle.enabled);
     assert_eq!(
         loaded.smart_toggle.openclash_port,

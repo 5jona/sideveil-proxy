@@ -92,6 +92,14 @@ export function useProxyNodeActions({
     [statusRef, triggerHaptic],
   );
 
+  const selectGlobalGroupIfPresent = useCallback((candidateGroups?: readonly ProxyGroupView[]) => {
+    const source = candidateGroups ?? groupsRef.current;
+    const globalGroup = source.find((item) => item.name.toUpperCase() === 'GLOBAL');
+    if (globalGroup) {
+      setSelectedGroupName(globalGroup.name);
+    }
+  }, []);
+
   const handleToggleSortByDelay = useCallback(() => {
     void triggerHaptic('tick');
     setSortByDelay((prev) => {
@@ -204,6 +212,7 @@ export function useProxyNodeActions({
     testingNodes,
     testingGroup,
     applyNodesList,
+    selectGlobalGroupIfPresent,
     handleSelectGroup,
     handleToggleSortByDelay,
     handleSelectNode,

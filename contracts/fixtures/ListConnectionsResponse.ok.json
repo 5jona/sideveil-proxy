@@ -1,0 +1,17 @@
+{
+  "uploadTotal": 1048576,
+  "downloadTotal": 16777216,
+  "totalCount": 1,
+  "connections": [
+    {
+      "id": "conn-001",
+      "host": "connectivitycheck.gstatic.com:443",
+      "network": "tcp",
+      "rule": "DOMAIN-SUFFIX(gstatic.com)",
+      "chains": ["Node-Alpha-01", "PROXY"],
+      "upload": 2048,
+      "download": 8192,
+      "start": "2026-01-01T00:00:00Z"
+    }
+  ]
+}

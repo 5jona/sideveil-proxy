@@ -5,11 +5,15 @@
 
 pub use crate::generated::constants::{error_codes, events, methods};
 pub use crate::generated::models::{
-    NodesListResponse, SelectNodeParams, SelectNodeResponse, SetAutoUpdateParams, SetEnabledParams,
-    SetModeParams, SetRoutingModeParams, SubscriptionIdParams, SubscriptionImportParams,
-    SubscriptionImportResponse, SubscriptionListResponse, SubscriptionRefreshResponse,
-    TestDelayParams, TestDelayResponse, TestGroupDelayParams, TestGroupDelayResponse,
+    CloseConnectionsResponse, DiagnosticCheckItem, DiagnosticStatus, DiagnosticsResponse,
+    ListConnectionsParams, ListConnectionsResponse, NodesListResponse, ProxyConnectionItem,
+    ProxyTrafficResponse, SelectNodeParams, SelectNodeResponse, SetAutoUpdateParams,
+    SetEnabledParams, SetModeParams, SetRoutingModeParams, SubscriptionIdParams,
+    SubscriptionImportParams, SubscriptionImportResponse, SubscriptionListResponse,
+    SubscriptionRefreshResponse, TestDelayParams, TestDelayResponse, TestGroupDelayParams,
+    TestGroupDelayResponse, UpdateSubscriptionParams,
 };
 pub use crate::generated::settings::{
-    ProxySettingsResponse, UpdateAdvancedConfigParams, UpdateSmartToggleParams,
+    AppRoutingConfig, AppRoutingMode, ProxySettingsResponse, QuicMode, SetAppRoutingParams,
+    ToggleAppPackageParams, UpdateAdvancedConfigParams, UpdateSmartToggleParams,
 };

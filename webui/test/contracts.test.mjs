@@ -43,7 +43,7 @@ test('all golden fixtures under contracts/fixtures pass JSON Schema validation',
   }
 });
 
-test('mockProxyBridge live outputs conform to generated JSON Schema for all 15 RPC methods', () => {
+test('mockProxyBridge live outputs conform to generated JSON Schema for all 26 RPC methods', () => {
   const { invoke } = createMockProxyHandlers();
 
   assertMatchesDef(
@@ -78,6 +78,15 @@ test('mockProxyBridge live outputs conform to generated JSON Schema for all 15 R
   });
   assertMatchesDef('SubscriptionImportResponse', imported, 'subscription.import');
 
+  assertMatchesDef(
+    'SubscriptionRefreshResponse',
+    invoke(PROXY_METHODS.PROXY_UPDATE_SUBSCRIPTION, {
+      id: imported.subscription.id,
+      name: 'Schema Updated Sub',
+      url: 'https://updated.example.invalid/clash?token=synthetic',
+    }),
+    'proxy.updateSubscription',
+  );
   assertMatchesDef(
     'SubscriptionRefreshResponse',
     invoke(PROXY_METHODS.SUBSCRIPTION_REFRESH, { id: imported.subscription.id }),
@@ -151,6 +160,41 @@ test('mockProxyBridge live outputs conform to generated JSON Schema for all 15 R
     invoke(PROXY_METHODS.PROXY_EVALUATE_SMART_TOGGLE),
     'proxy.evaluateSmartToggle',
   );
+  assertMatchesDef(
+    'ProxySettingsResponse',
+    invoke(PROXY_METHODS.PROXY_SET_APP_ROUTING, {
+      mode: 'bypass',
+      packages: ['com.example.bank'],
+    }),
+    'proxy.setAppRouting',
+  );
+  assertMatchesDef(
+    'ProxySettingsResponse',
+    invoke(PROXY_METHODS.PROXY_TOGGLE_APP_PACKAGE, {
+      packageName: 'com.example.chat',
+    }),
+    'proxy.toggleAppPackage',
+  );
+  assertMatchesDef(
+    'ProxyTrafficResponse',
+    invoke(PROXY_METHODS.PROXY_GET_TRAFFIC),
+    'proxy.getTraffic',
+  );
+  assertMatchesDef(
+    'ListConnectionsResponse',
+    invoke(PROXY_METHODS.PROXY_LIST_CONNECTIONS, { search: 'google', limit: 20 }),
+    'proxy.listConnections',
+  );
+  assertMatchesDef(
+    'CloseConnectionsResponse',
+    invoke(PROXY_METHODS.PROXY_CLOSE_CONNECTIONS),
+    'proxy.closeConnections',
+  );
+  assertMatchesDef(
+    'DiagnosticsResponse',
+    invoke(PROXY_METHODS.PROXY_RUN_DIAGNOSTICS),
+    'proxy.runDiagnostics',
+  );
 });
 
 test('PLUGIN_ID and version stay aligned across contracts, manifests, module.prop, webui, and Rust', () => {
@@ -174,16 +218,24 @@ test('PLUGIN_ID and version stay aligned across contracts, manifests, module.pro
     new RegExp(`pub const PLUGIN_ID: &str = "${expectedId.replace('.', '\\.')}";`),
   );
 
-  const moduleVersionMatch = moduleProp.match(/^version=v?([0-9]+\.[0-9]+\.[0-9]+)$/m);
-  assert.ok(moduleVersionMatch, 'module.prop must declare semver version');
+  const moduleVersionMatch = moduleProp.match(/^version=v([0-9]+)\.([0-9]+)\.([0-9]+)$/m);
+  const moduleCodeMatch = moduleProp.match(/^versionCode=([0-9]+)$/m);
+  assert.ok(moduleVersionMatch, 'module.prop must declare version=vMAJOR.MINOR.PATCH');
+  assert.ok(moduleCodeMatch, 'module.prop must declare numeric versionCode');
   const cargoVersionMatch = cargoToml.match(
     /\[workspace\.package\][\s\S]*?^version\s*=\s*"([^"]+)"/m,
   );
   assert.ok(cargoVersionMatch, 'daemon/Cargo.toml must declare workspace.package.version');
 
   const expectedVersion = pluginManifest.version;
+  const moduleVersion = `${moduleVersionMatch[1]}.${moduleVersionMatch[2]}.${moduleVersionMatch[3]}`;
+  const expectedCode =
+    Number(moduleVersionMatch[1]) * 10000 +
+    Number(moduleVersionMatch[2]) * 100 +
+    Number(moduleVersionMatch[3]);
   assert.equal(PROXY_PLUGIN_MANIFEST.version, expectedVersion);
   assert.equal(webuiPkg.version, expectedVersion);
-  assert.equal(moduleVersionMatch[1], expectedVersion);
+  assert.equal(moduleVersion, expectedVersion);
+  assert.equal(Number(moduleCodeMatch[1]), expectedCode);
   assert.equal(cargoVersionMatch[1], expectedVersion);
 });

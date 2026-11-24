@@ -5,7 +5,13 @@
 
 import { PROXY_METHODS } from './generated/proxyContract.ts';
 
-export { delayTone, formatBytes, formatExpireDate } from './formatters.ts';
+export {
+  delayTone,
+  formatBytes,
+  formatExpireCountdown,
+  formatExpireDate,
+  formatSpeed,
+} from './formatters.ts';
 export * from './generated/proxyContract.ts';
 export * from './generated/proxyModels.ts';
 export * from './generated/proxySettings.ts';
@@ -17,11 +23,13 @@ export const RPC_METHODS = PROXY_METHODS;
 export type DelayBadgeTone = 'success' | 'warning' | 'danger' | 'neutral';
 
 /** Top-level navigation tab identifier inside the SideVeil Proxy drawer. */
-export type ProxyTabId = 'nodes' | 'subscriptions' | 'settings';
+export type ProxyTabId = 'nodes' | 'activity' | 'subscriptions' | 'settings';
 
 /**
  * Runtime type guard verifying whether an arbitrary tab key is a valid {@link ProxyTabId}.
  */
 export function isProxyTabId(value: string): value is ProxyTabId {
-  return value === 'nodes' || value === 'subscriptions' || value === 'settings';
+  return (
+    value === 'nodes' || value === 'activity' || value === 'subscriptions' || value === 'settings'
+  );
 }

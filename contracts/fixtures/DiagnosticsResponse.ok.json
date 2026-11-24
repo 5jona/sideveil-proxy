@@ -1,0 +1,16 @@
+{
+  "checkedAtMs": 1700000000000,
+  "items": [
+    {
+      "id": "private_dns",
+      "status": "ok",
+      "summary": "Private DNS is opportunistic (downgraded cleanly to port 53)"
+    },
+    {
+      "id": "google_204",
+      "status": "ok",
+      "summary": "HTTP 204 reachable via proxy",
+      "latencyMs": 118
+    }
+  ]
+}

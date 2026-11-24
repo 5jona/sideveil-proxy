@@ -1,5 +1,5 @@
 /**
- * OpenClash-inspired Mihomo advanced core configuration card (340dp drawer safe).
+ * OpenClash-inspired Mihomo advanced core configuration card (344dp drawer safe).
  */
 
 import {
@@ -19,6 +19,7 @@ import {
   ADVANCED_TOGGLES,
   DNS_MODE_OPTIONS,
   LOG_LEVEL_OPTIONS,
+  QUIC_MODE_OPTIONS,
   TUN_STACK_OPTIONS,
 } from './settingsMeta.ts';
 
@@ -53,6 +54,7 @@ export function AdvancedProxyCard({
   const isDirty =
     draft.ipv6 !== advanced.ipv6 ||
     draft.tunStack !== advanced.tunStack ||
+    draft.quicMode !== advanced.quicMode ||
     draft.unifiedDelay !== advanced.unifiedDelay ||
     draft.tcpConcurrent !== advanced.tcpConcurrent ||
     draft.dnsEnhancedMode !== advanced.dnsEnhancedMode ||
@@ -85,7 +87,7 @@ export function AdvancedProxyCard({
               内核高级配置
             </span>
             <p className="truncate text-[11px] text-[var(--text-secondary)]">
-              OpenClash 风格 Mihomo 参数
+              Mihomo 核心合成与协议栈参数
             </p>
           </div>
         </div>
@@ -93,7 +95,9 @@ export function AdvancedProxyCard({
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <span className="text-[11px] font-medium text-[var(--text-secondary)]">TUN 协议栈</span>
+        <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+          TUN 协议栈（默认 Mixed）
+        </span>
         <SegmentedControl
           options={TUN_STACK_OPTIONS}
           value={draft.tunStack}
@@ -102,6 +106,23 @@ export function AdvancedProxyCard({
           fullWidth
           ariaLabel="TUN 协议栈选择"
         />
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+          QUIC（UDP/443）策略
+        </span>
+        <SegmentedControl
+          options={QUIC_MODE_OPTIONS}
+          value={draft.quicMode}
+          onValueChange={(quicMode) => setDraft((prev) => ({ ...prev, quicMode }))}
+          size="sm"
+          fullWidth
+          ariaLabel="QUIC 协议处理策略选择"
+        />
+        <p className="text-[10px] leading-relaxed text-[var(--text-secondary)]">
+          默认拦截 UDP/443 促使 YouTube / Play 商店秒切 TCP HTTP/2，避免断流与卡顿。
+        </p>
       </div>
 
       <div className="flex flex-col gap-1.5">

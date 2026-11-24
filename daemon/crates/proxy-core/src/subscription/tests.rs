@@ -117,3 +117,76 @@ fn redact_and_validate_url_enforces_security() {
     assert!(validate_subscription_url("https://sub.example.invalid/sub\ninjected").is_err());
     assert!(validate_subscription_url("https://sub.example.invalid/with space").is_err());
 }
+
+fn encode_base64_std(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    let (chunks, rem) = input.as_chunks::<3>();
+    for c in chunks {
+        out.push(TABLE[(c[0] >> 2) as usize] as char);
+        out.push(TABLE[(((c[0] & 0x03) << 4) | (c[1] >> 4)) as usize] as char);
+        out.push(TABLE[(((c[1] & 0x0f) << 2) | (c[2] >> 6)) as usize] as char);
+        out.push(TABLE[(c[2] & 0x3f) as usize] as char);
+    }
+    match rem.len() {
+        1 => {
+            out.push(TABLE[(rem[0] >> 2) as usize] as char);
+            out.push(TABLE[((rem[0] & 0x03) << 4) as usize] as char);
+            out.push_str("==");
+        }
+        2 => {
+            out.push(TABLE[(rem[0] >> 2) as usize] as char);
+            out.push(TABLE[(((rem[0] & 0x03) << 4) | (rem[1] >> 4)) as usize] as char);
+            out.push(TABLE[((rem[1] & 0x0f) << 2) as usize] as char);
+            out.push('=');
+        }
+        _ => {}
+    }
+    out
+}
+
+#[test]
+fn normalize_subscription_payload_decodes_base64_proxy_uri_lists() {
+    let ss_userinfo = encode_base64_std(b"aes-256-gcm:demo-pass");
+    let vmess_json = r#"{"v":"2","ps":"HK-VMess","add":"vmess.example.invalid","port":"443","id":"00000000-0000-0000-0000-000000000002","aid":"0","net":"ws","host":"ws.example.invalid","path":"/ws","tls":"tls"}"#;
+    let vmess_b64 = encode_base64_std(vmess_json.as_bytes());
+    let uri_list = format!(
+        "ss://{ss_userinfo}@ss.example.invalid:8388#JP-SS\n\
+         vmess://{vmess_b64}\n\
+         vless://00000000-0000-0000-0000-000000000003@[2001:db8::1]:443?security=reality&sni=edge.example.invalid&pbk=pub-key-123&sid=ab12&fp=chrome#US-Reality\n\
+         trojan://secret-pass@trojan.example.invalid:443?sni=trojan.example.invalid&allowInsecure=1#SG-Trojan\n\
+         hy2://auth-token@hy2.example.invalid:8443?sni=hy2.example.invalid&obfs=salamander&obfs-password=obfs-pw#DE-Hy2\n\
+         hysteria2://auth-token@hy2b.example.invalid:8443#DE-Hy2\n"
+    );
+    let encoded_sub = encode_base64_std(uri_list.as_bytes());
+
+    let (converted_yaml, parsed) =
+        normalize_subscription_payload(&encoded_sub).expect("Base64 URI list should decode");
+    assert_eq!(parsed.node_count, 6);
+    assert_eq!(parsed.group_count, 2);
+    assert_eq!(
+        parsed.proxy_names,
+        vec![
+            "JP-SS",
+            "HK-VMess",
+            "US-Reality",
+            "SG-Trojan",
+            "DE-Hy2",
+            "DE-Hy2 #2"
+        ]
+    );
+    assert_eq!(parsed.group_names, vec!["PROXY", "Auto"]);
+    assert!(converted_yaml.contains("type: reality").not());
+    assert!(converted_yaml.contains("reality-opts:"));
+    assert!(converted_yaml.contains("server: 2001:db8::1"));
+    assert!(converted_yaml.contains("obfs: salamander"));
+}
+
+trait BoolNot {
+    fn not(self) -> bool;
+}
+impl BoolNot for bool {
+    fn not(self) -> bool {
+        !self
+    }
+}

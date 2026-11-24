@@ -67,7 +67,7 @@ pub(super) enum ControllerError {
 
     /// Mihomo external controller did not respond before the startup readiness deadline.
     #[error(
-        "mihomo external controller did not become ready within 5s{}",
+        "mihomo external controller did not become ready within 12s{}",
         format_stderr_suffix(.stderr_tail)
     )]
     CoreNotReady {
@@ -166,7 +166,7 @@ mod tests {
         };
         assert_eq!(
             quiet.to_string(),
-            "mihomo external controller did not become ready within 5s"
+            "mihomo external controller did not become ready within 12s"
         );
     }
 }

@@ -75,6 +75,21 @@
         { "name": "Debug" }
       ]
     },
+    "QuicMode": {
+      "doc": "Outbound QUIC (udp/443) handling policy for fast HTTP/2 TCP fallback.",
+      "renameAll": "camelCase",
+      "variants": [{ "name": "Reject" }, { "name": "Allow" }]
+    },
+    "AppRoutingMode": {
+      "doc": "Per-application split-tunneling enforcement mode.",
+      "renameAll": "camelCase",
+      "variants": [{ "name": "Off" }, { "name": "Bypass" }, { "name": "Allowlist" }]
+    },
+    "DiagnosticStatus": {
+      "doc": "Status severity for a connectivity diagnostic check.",
+      "renameAll": "camelCase",
+      "variants": [{ "name": "Ok" }, { "name": "Warn" }, { "name": "Fail" }]
+    },
     "SmartNetworkEnv": {
       "doc": "Detected network environment for OpenClash-aware smart proxy auto-toggle.",
       "renameAll": "snake_case",
@@ -183,7 +198,18 @@
       "fields": [
         { "name": "name", "type": "string" },
         { "name": "url", "type": "string", "optional": true, "skipSerializingIfNone": true },
-        { "name": "raw_yaml", "type": "string", "optional": true, "skipSerializingIfNone": true }
+        { "name": "raw_yaml", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "activate", "type": "bool", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "UpdateSubscriptionParams": {
+      "doc": "Rename or update the remote URL of an existing subscription.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "name", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "url", "type": "string", "optional": true, "skipSerializingIfNone": true }
       ]
     },
     "SubscriptionImportResponse": {
@@ -264,6 +290,80 @@
         { "name": "delays", "type": { "map": ["string", { "optional": "u32" }] } }
       ]
     },
+    "CloseConnectionsResponse": {
+      "doc": "Outcome of closing active Mihomo connections.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [{ "name": "closed", "type": "bool" }]
+    },
+    "ProxyTrafficResponse": {
+      "doc": "Live throughput and connection count snapshot from Mihomo.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Default", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "up_bps", "type": "u64" },
+        { "name": "down_bps", "type": "u64" },
+        { "name": "up_total", "type": "u64" },
+        { "name": "down_total", "type": "u64" },
+        { "name": "active_connections", "type": "u32" }
+      ]
+    },
+    "ProxyConnectionItem": {
+      "doc": "Compact summary of an active Mihomo connection.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "host", "type": "string" },
+        { "name": "network", "type": "string" },
+        { "name": "rule", "type": "string" },
+        { "name": "chains", "type": { "list": "string" } },
+        { "name": "upload", "type": "u64" },
+        { "name": "download", "type": "u64" },
+        { "name": "start", "type": "string" }
+      ]
+    },
+    "ListConnectionsParams": {
+      "doc": "Optional search and limit filter for active Mihomo connections.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Default", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "search", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "limit", "type": "u32", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "ListConnectionsResponse": {
+      "doc": "Summarized snapshot of active Mihomo connections.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Default", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "upload_total", "type": "u64" },
+        { "name": "download_total", "type": "u64" },
+        { "name": "total_count", "type": "u32" },
+        { "name": "connections", "type": { "list": { "ref": "ProxyConnectionItem" } } }
+      ]
+    },
+    "DiagnosticCheckItem": {
+      "doc": "Single structured connectivity or routing diagnostic check result.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "id", "type": "string" },
+        { "name": "status", "type": { "ref": "DiagnosticStatus" } },
+        { "name": "summary", "type": "string" },
+        { "name": "detail", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "latency_ms", "type": "u32", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "DiagnosticsResponse": {
+      "doc": "Structured checklist of Android routing, DNS, geodata, and Google/FCM connectivity checks.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "checked_at_ms", "type": "u64" },
+        { "name": "items", "type": { "list": { "ref": "DiagnosticCheckItem" } } }
+      ]
+    },
     "ProxyAdvancedConfig": {
       "doc": "OpenClash-inspired Mihomo core configuration options.",
       "renameAll": "camelCase",
@@ -277,7 +377,35 @@
         { "name": "sniff_enabled", "type": "bool" },
         { "name": "allow_lan", "type": "bool" },
         { "name": "log_level", "type": { "ref": "CoreLogLevel" } },
-        { "name": "mixed_port", "type": "u16" }
+        { "name": "mixed_port", "type": "u16" },
+        { "name": "quic_mode", "type": { "ref": "QuicMode" }, "default": {} }
+      ]
+    },
+    "AppRoutingConfig": {
+      "doc": "Per-application split-tunneling configuration.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "mode", "type": { "ref": "AppRoutingMode" }, "default": {} },
+        { "name": "packages", "type": { "list": "string" }, "default": [] }
+      ]
+    },
+    "SetAppRoutingParams": {
+      "doc": "Replace the per-app split-tunneling mode and package list.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "mode", "type": { "ref": "AppRoutingMode" } },
+        { "name": "packages", "type": { "list": "string" } }
+      ]
+    },
+    "ToggleAppPackageParams": {
+      "doc": "Toggle or explicitly set whether an Android package is routed through the proxy.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "package_name", "type": "string" },
+        { "name": "routed", "type": "bool", "optional": true, "skipSerializingIfNone": true }
       ]
     },
     "SmartToggleConfig": {
@@ -305,13 +433,14 @@
       ]
     },
     "ProxySettingsResponse": {
-      "doc": "Combined advanced proxy settings and smart auto-toggle snapshot.",
+      "doc": "Combined advanced proxy settings, per-app split-tunneling, and smart auto-toggle snapshot.",
       "renameAll": "camelCase",
       "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
       "fields": [
         { "name": "advanced", "type": { "ref": "ProxyAdvancedConfig" } },
         { "name": "smart_toggle", "type": { "ref": "SmartToggleConfig" } },
-        { "name": "smart_state", "type": { "ref": "SmartToggleRuntimeState" } }
+        { "name": "smart_state", "type": { "ref": "SmartToggleRuntimeState" } },
+        { "name": "app_routing", "type": { "ref": "AppRoutingConfig" }, "default": {} }
       ]
     },
     "UpdateAdvancedConfigParams": {
@@ -327,7 +456,8 @@
         { "name": "sniff_enabled", "type": "bool", "optional": true, "skipSerializingIfNone": true },
         { "name": "allow_lan", "type": "bool", "optional": true, "skipSerializingIfNone": true },
         { "name": "log_level", "type": { "ref": "CoreLogLevel" }, "optional": true, "skipSerializingIfNone": true },
-        { "name": "mixed_port", "type": "u16", "optional": true, "skipSerializingIfNone": true }
+        { "name": "mixed_port", "type": "u16", "optional": true, "skipSerializingIfNone": true },
+        { "name": "quic_mode", "type": { "ref": "QuicMode" }, "optional": true, "skipSerializingIfNone": true }
       ]
     },
     "UpdateSmartToggleParams": {
@@ -355,6 +485,13 @@
     "PROXY_UPDATE_ADVANCED_CONFIG": { "method": "proxy.updateAdvancedConfig", "params": { "ref": "UpdateAdvancedConfigParams" }, "result": { "ref": "ProxySettingsResponse" } },
     "PROXY_UPDATE_SMART_TOGGLE": { "method": "proxy.updateSmartToggle", "params": { "ref": "UpdateSmartToggleParams" }, "result": { "ref": "ProxySettingsResponse" } },
     "PROXY_EVALUATE_SMART_TOGGLE": { "method": "proxy.evaluateSmartToggle", "params": null, "result": { "ref": "ProxySettingsResponse" } },
+    "PROXY_SET_APP_ROUTING": { "method": "proxy.setAppRouting", "params": { "ref": "SetAppRoutingParams" }, "result": { "ref": "ProxySettingsResponse" } },
+    "PROXY_TOGGLE_APP_PACKAGE": { "method": "proxy.toggleAppPackage", "params": { "ref": "ToggleAppPackageParams" }, "result": { "ref": "ProxySettingsResponse" } },
+    "PROXY_CLOSE_CONNECTIONS": { "method": "proxy.closeConnections", "params": null, "result": { "ref": "CloseConnectionsResponse" } },
+    "PROXY_GET_TRAFFIC": { "method": "proxy.getTraffic", "params": null, "result": { "ref": "ProxyTrafficResponse" } },
+    "PROXY_LIST_CONNECTIONS": { "method": "proxy.listConnections", "params": { "ref": "ListConnectionsParams" }, "result": { "ref": "ListConnectionsResponse" } },
+    "PROXY_RUN_DIAGNOSTICS": { "method": "proxy.runDiagnostics", "params": null, "result": { "ref": "DiagnosticsResponse" } },
+    "PROXY_UPDATE_SUBSCRIPTION": { "method": "proxy.updateSubscription", "params": { "ref": "UpdateSubscriptionParams" }, "result": { "ref": "SubscriptionRefreshResponse" } },
     "SUBSCRIPTION_LIST": { "method": "subscription.list", "params": null, "result": { "ref": "SubscriptionListResponse" } },
     "SUBSCRIPTION_IMPORT": { "method": "subscription.import", "params": { "ref": "SubscriptionImportParams" }, "result": { "ref": "SubscriptionImportResponse" } },
     "SUBSCRIPTION_REFRESH": { "method": "subscription.refresh", "params": { "ref": "SubscriptionIdParams" }, "result": { "ref": "SubscriptionRefreshResponse" } },
@@ -383,7 +520,7 @@
       "path": "../daemon/crates/proxy-core/src/generated/models.rs",
       "header": "Source: contracts/proxy.contract.json",
       "include": {
-        "enums": ["ProxyMode", "RoutingMode", "ProxyRunState"],
+        "enums": ["ProxyMode", "RoutingMode", "ProxyRunState", "DiagnosticStatus"],
         "structs": [
           "SubscriptionUserInfo",
           "SubscriptionSummary",
@@ -397,6 +534,7 @@
           "SubscriptionListResponse",
           "SubscriptionImportParams",
           "SubscriptionImportResponse",
+          "UpdateSubscriptionParams",
           "SubscriptionIdParams",
           "SubscriptionRefreshResponse",
           "NodesListResponse",
@@ -405,7 +543,14 @@
           "TestDelayParams",
           "TestDelayResponse",
           "TestGroupDelayParams",
-          "TestGroupDelayResponse"
+          "TestGroupDelayResponse",
+          "CloseConnectionsResponse",
+          "ProxyTrafficResponse",
+          "ProxyConnectionItem",
+          "ListConnectionsParams",
+          "ListConnectionsResponse",
+          "DiagnosticCheckItem",
+          "DiagnosticsResponse"
         ]
       }
     },
@@ -414,14 +559,17 @@
       "path": "../daemon/crates/proxy-core/src/generated/settings.rs",
       "header": "Source: contracts/proxy.contract.json",
       "include": {
-        "enums": ["TunStack", "DnsEnhancedMode", "CoreLogLevel", "SmartNetworkEnv"],
+        "enums": ["TunStack", "DnsEnhancedMode", "CoreLogLevel", "QuicMode", "AppRoutingMode", "SmartNetworkEnv"],
         "structs": [
           "ProxyAdvancedConfig",
+          "AppRoutingConfig",
           "SmartToggleConfig",
           "SmartToggleRuntimeState",
           "ProxySettingsResponse",
           "UpdateAdvancedConfigParams",
-          "UpdateSmartToggleParams"
+          "UpdateSmartToggleParams",
+          "SetAppRoutingParams",
+          "ToggleAppPackageParams"
         ]
       }
     },
@@ -430,7 +578,7 @@
       "path": "../webui/src/generated/proxyModels.ts",
       "header": "Source: contracts/proxy.contract.json",
       "include": {
-        "enums": ["ProxyMode", "RoutingMode", "ProxyRunState"],
+        "enums": ["ProxyMode", "RoutingMode", "ProxyRunState", "DiagnosticStatus"],
         "structs": [
           "SubscriptionUserInfo",
           "SubscriptionSummary",
@@ -444,6 +592,7 @@
           "SubscriptionListResponse",
           "SubscriptionImportParams",
           "SubscriptionImportResponse",
+          "UpdateSubscriptionParams",
           "SubscriptionIdParams",
           "SubscriptionRefreshResponse",
           "NodesListResponse",
@@ -452,7 +601,14 @@
           "TestDelayParams",
           "TestDelayResponse",
           "TestGroupDelayParams",
-          "TestGroupDelayResponse"
+          "TestGroupDelayResponse",
+          "CloseConnectionsResponse",
+          "ProxyTrafficResponse",
+          "ProxyConnectionItem",
+          "ListConnectionsParams",
+          "ListConnectionsResponse",
+          "DiagnosticCheckItem",
+          "DiagnosticsResponse"
         ]
       }
     },
@@ -461,14 +617,17 @@
       "path": "../webui/src/generated/proxySettings.ts",
       "header": "Source: contracts/proxy.contract.json",
       "include": {
-        "enums": ["TunStack", "DnsEnhancedMode", "CoreLogLevel", "SmartNetworkEnv"],
+        "enums": ["TunStack", "DnsEnhancedMode", "CoreLogLevel", "QuicMode", "AppRoutingMode", "SmartNetworkEnv"],
         "structs": [
           "ProxyAdvancedConfig",
+          "AppRoutingConfig",
           "SmartToggleConfig",
           "SmartToggleRuntimeState",
           "ProxySettingsResponse",
           "UpdateAdvancedConfigParams",
-          "UpdateSmartToggleParams"
+          "UpdateSmartToggleParams",
+          "SetAppRoutingParams",
+          "ToggleAppPackageParams"
         ]
       }
     },
@@ -478,8 +637,13 @@
       "header": "Source: contracts/proxy.contract.json",
       "imports": [
         "import type {",
+        "  CloseConnectionsResponse,",
+        "  DiagnosticsResponse,",
+        "  ListConnectionsParams,",
+        "  ListConnectionsResponse,",
         "  NodesListResponse,",
         "  ProxyStatusResponse,",
+        "  ProxyTrafficResponse,",
         "  SelectNodeParams,",
         "  SelectNodeResponse,",
         "  SetAutoUpdateParams,",
@@ -495,9 +659,12 @@
         "  TestDelayResponse,",
         "  TestGroupDelayParams,",
         "  TestGroupDelayResponse,",
+        "  UpdateSubscriptionParams,",
         "} from './proxyModels.ts';",
         "import type {",
         "  ProxySettingsResponse,",
+        "  SetAppRoutingParams,",
+        "  ToggleAppPackageParams,",
         "  UpdateAdvancedConfigParams,",
         "  UpdateSmartToggleParams,",
         "} from './proxySettings.ts';"
