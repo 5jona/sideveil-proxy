@@ -156,13 +156,15 @@ fn normalize_subscription_payload_decodes_base64_proxy_uri_lists() {
          vless://00000000-0000-0000-0000-000000000003@[2001:db8::1]:443?security=reality&sni=edge.example.invalid&pbk=pub-key-123&sid=ab12&fp=chrome#US-Reality\n\
          trojan://secret-pass@trojan.example.invalid:443?sni=trojan.example.invalid&allowInsecure=1#SG-Trojan\n\
          hy2://auth-token@hy2.example.invalid:8443?sni=hy2.example.invalid&obfs=salamander&obfs-password=obfs-pw#DE-Hy2\n\
-         hysteria2://auth-token@hy2b.example.invalid:8443#DE-Hy2\n"
+         hysteria2://auth-token@hy2b.example.invalid:8443#DE-Hy2\n\
+         tuic://00000000-0000-0000-0000-000000000004%3Atuic-secret@tuic.example.invalid:8443?congestion_control=bbr&udp_relay_mode=native&alpn=h3&sni=tuic.example.invalid&allow_insecure=1#SG-TUIC\n\
+         anytls://anytls-secret@anytls.example.invalid:443?sni=anytls.example.invalid&fp=chrome&insecure=1&tfo=0#KR-AnyTLS\n"
     );
     let encoded_sub = encode_base64_std(uri_list.as_bytes());
 
     let (converted_yaml, parsed) =
         normalize_subscription_payload(&encoded_sub).expect("Base64 URI list should decode");
-    assert_eq!(parsed.node_count, 6);
+    assert_eq!(parsed.node_count, 8);
     assert_eq!(parsed.group_count, 2);
     assert_eq!(
         parsed.proxy_names,
@@ -172,7 +174,9 @@ fn normalize_subscription_payload_decodes_base64_proxy_uri_lists() {
             "US-Reality",
             "SG-Trojan",
             "DE-Hy2",
-            "DE-Hy2 #2"
+            "DE-Hy2 #2",
+            "SG-TUIC",
+            "KR-AnyTLS"
         ]
     );
     assert_eq!(parsed.group_names, vec!["PROXY", "Auto"]);
@@ -180,6 +184,11 @@ fn normalize_subscription_payload_decodes_base64_proxy_uri_lists() {
     assert!(converted_yaml.contains("reality-opts:"));
     assert!(converted_yaml.contains("server: 2001:db8::1"));
     assert!(converted_yaml.contains("obfs: salamander"));
+    assert!(converted_yaml.contains("type: tuic"));
+    assert!(converted_yaml.contains("congestion-control: bbr"));
+    assert!(converted_yaml.contains("udp-relay-mode: native"));
+    assert!(converted_yaml.contains("type: anytls"));
+    assert!(converted_yaml.contains("client-fingerprint: chrome"));
 }
 
 trait BoolNot {

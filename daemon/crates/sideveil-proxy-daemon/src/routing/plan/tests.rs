@@ -20,13 +20,25 @@ fn ipv4_apply_plan_uses_pref_9000_wait_lock_fake_ip_and_filter_rejects() {
     assert_eq!(lines[0], "ip link set dev sideveil-tun0 up");
     assert_eq!(
         lines[2],
-        "ip rule add fwmark 0x00400000/0xfff00000 lookup 2024 pref 9000"
+        "ip rule add fwmark 0x00400000/0x0ff00000 lookup 2024 pref 9000"
     );
 
     // Every iptables invocation must include `-w 5` to prevent netd lock contention.
     for cmd in plan.iter().filter(|c| c.program.contains("iptables")) {
         assert_eq!(cmd.args.first().map(String::as_str), Some("-w"));
         assert_eq!(cmd.args.get(1).map(String::as_str), Some("5"));
+    }
+
+    // External VPN interfaces are bypassed in both mangle and filter without matching sideveil-tun0.
+    for iface in ["tun+", "wg+", "tailscale+"] {
+        assert!(BYPASS_IFACES.contains(&iface));
+        assert!(FILTER_EXEMPT_IFACES.contains(&iface));
+        assert!(lines.contains(&format!(
+            "/system/bin/iptables-legacy -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -o {iface} -j RETURN"
+        )));
+        assert!(lines.contains(&format!(
+            "/system/bin/iptables-legacy -w 5 -t filter -A SIDEVEIL_PROXY_FLT -o {iface} -j RETURN"
+        )));
     }
 
     // Port 853 must no longer be bypassed in mangle; it is rejected in filter OUTPUT.
@@ -55,16 +67,34 @@ fn ipv4_apply_plan_uses_pref_9000_wait_lock_fake_ip_and_filter_rejects() {
     );
     assert!(plan[pre_flush + 2].allow_failure);
 
+    // DNS port 53 must be marked & RETURNed strictly after loopback RETURN and before private LAN bypasses.
+    let lo_ret_pos = lines
+        .iter()
+        .position(|l| l == "/system/bin/iptables-legacy -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -d 127.0.0.0/8 -j RETURN")
+        .expect("v4 loopback return");
+    let dns_mark_pos = lines
+        .iter()
+        .position(|l| l == "/system/bin/iptables-legacy -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -p udp --dport 53 -j MARK --set-xmark 0x00400000/0x0ff00000")
+        .expect("v4 udp dns mark");
+    let dns_ret_pos = lines
+        .iter()
+        .position(|l| l == "/system/bin/iptables-legacy -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -p udp --dport 53 -j RETURN")
+        .expect("v4 udp dns return");
+
     // IPv4 Fake-IP 198.18.0.0/16 must be explicitly marked before LAN bypasses.
     let fake_mark_pos = lines
         .iter()
-        .position(|l| l == "/system/bin/iptables-legacy -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -d 198.18.0.0/16 -p tcp -j MARK --set-xmark 0x00400000/0xfff00000")
+        .position(|l| l == "/system/bin/iptables-legacy -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -d 198.18.0.0/16 -p tcp -j MARK --set-xmark 0x00400000/0x0ff00000")
         .expect("v4 fake-ip mark");
     let lan_bypass_pos = lines
         .iter()
         .position(|l| l == "/system/bin/iptables-legacy -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -d 192.168.0.0/16 -j RETURN")
         .expect("lan bypass");
+    assert!(lo_ret_pos < dns_mark_pos);
+    assert!(dns_mark_pos < dns_ret_pos);
+    assert!(dns_ret_pos < lan_bypass_pos);
     assert!(fake_mark_pos < lan_bypass_pos);
+    assert!(lines.contains(&"/system/bin/iptables-legacy -w 5 -t mangle -A SIDEVEIL_PROXY_PRE -p udp --dport 53 -j MARK --set-xmark 0x00400000/0x0ff00000".to_owned()));
 
     assert_eq!(
         lines.last().map(String::as_str),
@@ -88,12 +118,24 @@ fn ipv6_apply_plan_marks_fc00_18_fake_ip_strictly_before_fc00_7_ula_bypass() {
     );
     assert_eq!(
         lines[1],
-        "ip -6 rule add fwmark 0x00400000/0xfff00000 lookup 2024 pref 9000"
+        "ip -6 rule add fwmark 0x00400000/0x0ff00000 lookup 2024 pref 9000"
     );
 
+    let lo6_ret_pos = lines
+        .iter()
+        .position(|l| l == "/system/bin/ip6tables-legacy -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -d ::1/128 -j RETURN")
+        .expect("v6 loopback return");
+    let fe80_dns_ret_pos = lines
+        .iter()
+        .position(|l| l == "/system/bin/ip6tables-legacy -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -d fe80::/10 -p udp --dport 53 -j RETURN")
+        .expect("v6 fe80 dns return");
+    let v6_dns_mark_pos = lines
+        .iter()
+        .position(|l| l == "/system/bin/ip6tables-legacy -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -p udp --dport 53 -j MARK --set-xmark 0x00400000/0x0ff00000")
+        .expect("v6 udp dns mark");
     let fake6_tcp_pos = lines
         .iter()
-        .position(|l| l == "/system/bin/ip6tables-legacy -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -d fc00::/18 -p tcp -j MARK --set-xmark 0x00400000/0xfff00000")
+        .position(|l| l == "/system/bin/ip6tables-legacy -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -d fc00::/18 -p tcp -j MARK --set-xmark 0x00400000/0x0ff00000")
         .expect("v6 fake-ip tcp mark");
     let fake6_ret_pos = lines
         .iter()
@@ -103,11 +145,16 @@ fn ipv6_apply_plan_marks_fc00_18_fake_ip_strictly_before_fc00_7_ula_bypass() {
         .iter()
         .position(|l| l == "/system/bin/ip6tables-legacy -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -d fc00::/7 -j RETURN")
         .expect("v6 ula bypass");
+    assert!(lo6_ret_pos < fe80_dns_ret_pos);
+    assert!(fe80_dns_ret_pos < v6_dns_mark_pos);
+    assert!(v6_dns_mark_pos < ula_bypass_pos);
     assert!(fake6_tcp_pos < fake6_ret_pos);
     assert!(fake6_ret_pos < ula_bypass_pos);
 
-    // Filter OUTPUT rejects IPv6 Private DNS (853) and QUIC (443) with icmp6-port-unreachable.
+    // Filter OUTPUT rejects IPv6 Private DNS (853), link-local DNS (fe80::/10:53), and QUIC (443).
     assert!(lines.contains(&"/system/bin/ip6tables-legacy -w 5 -t filter -A SIDEVEIL_PROXY_FLT -p udp --dport 853 -j REJECT --reject-with icmp6-port-unreachable".to_owned()));
+    assert!(lines.contains(&"/system/bin/ip6tables-legacy -w 5 -t filter -A SIDEVEIL_PROXY_FLT -d fe80::/10 -p udp --dport 53 -j REJECT --reject-with icmp6-port-unreachable".to_owned()));
+    assert!(lines.contains(&"/system/bin/ip6tables-legacy -w 5 -t filter -A SIDEVEIL_PROXY_FLT -d fe80::/10 -p tcp --dport 53 -j REJECT --reject-with tcp-reset".to_owned()));
     assert!(lines.contains(&"/system/bin/ip6tables-legacy -w 5 -t filter -A SIDEVEIL_PROXY_FLT -p udp --dport 443 -j REJECT --reject-with icmp6-port-unreachable".to_owned()));
 }
 
@@ -126,7 +173,8 @@ fn quic_allow_mode_omits_udp_443_reject_and_ipv6_reject_plan_blocks_global_v6() 
         .iter()
         .map(joined)
         .collect();
-    assert!(v6_reject.contains(&"ip6tables -w 5 -t filter -A SIDEVEIL_PROXY_FLT -m mark --mark 0x00200000/0xfff00000 -j RETURN".to_owned()));
+    assert!(v6_reject.contains(&"ip6tables -w 5 -t filter -A SIDEVEIL_PROXY_FLT -m mark --mark 0x00200000/0x0ff00000 -j RETURN".to_owned()));
+    assert!(v6_reject.contains(&"ip6tables -w 5 -t filter -A SIDEVEIL_PROXY_FLT -d fe80::/10 -p udp --dport 53 -j REJECT --reject-with icmp6-port-unreachable".to_owned()));
     assert!(v6_reject.contains(
         &"ip6tables -w 5 -t filter -A SIDEVEIL_PROXY_FLT -d fc00::/7 -j RETURN".to_owned()
     ));
@@ -152,6 +200,17 @@ fn per_app_bypass_and_allowlist_emit_uid_owner_rules() {
         )
     );
     assert!(bypass_lines.contains(&"iptables -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -m owner --uid-owner 99910234 -j RETURN".to_owned()));
+    let bypass_dns = bypass_lines
+        .iter()
+        .position(|l| l == "iptables -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -p udp --dport 53 -j MARK --set-xmark 0x00400000/0x0ff00000")
+        .expect("bypass dns mark");
+    let bypass_lan = bypass_lines
+        .iter()
+        .position(|l| {
+            l == "iptables -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -d 192.168.0.0/16 -j RETURN"
+        })
+        .expect("bypass lan return");
+    assert!(bypass_dns < bypass_lan);
 
     let allow_opts = RoutingPlanOptions {
         quic_mode: QuicMode::Reject,
@@ -163,9 +222,19 @@ fn per_app_bypass_and_allowlist_emit_uid_owner_rules() {
             .iter()
             .map(joined)
             .collect();
-    assert!(allow_lines.contains(&"iptables -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -p udp --dport 53 -j MARK --set-xmark 0x00400000/0xfff00000".to_owned()));
-    assert!(allow_lines.contains(&"iptables -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -m owner --uid-owner 10234 -p tcp -j MARK --set-xmark 0x00400000/0xfff00000".to_owned()));
-    assert!(!allow_lines.contains(&"iptables -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -p tcp -j MARK --set-xmark 0x00400000/0xfff00000".to_owned()));
+    let allow_dns = allow_lines
+        .iter()
+        .position(|l| l == "iptables -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -p udp --dport 53 -j MARK --set-xmark 0x00400000/0x0ff00000")
+        .expect("allowlist dns mark");
+    let allow_lan = allow_lines
+        .iter()
+        .position(|l| {
+            l == "iptables -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -d 192.168.0.0/16 -j RETURN"
+        })
+        .expect("allowlist lan return");
+    assert!(allow_dns < allow_lan);
+    assert!(allow_lines.contains(&"iptables -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -m owner --uid-owner 10234 -p tcp -j MARK --set-xmark 0x00400000/0x0ff00000".to_owned()));
+    assert!(!allow_lines.contains(&"iptables -w 5 -t mangle -A SIDEVEIL_PROXY_OUT -p tcp -j MARK --set-xmark 0x00400000/0x0ff00000".to_owned()));
 }
 
 #[test]
@@ -177,8 +246,11 @@ fn rule_del_cleans_both_9000_and_legacy_15000_and_canary_parsers_validate() {
     assert_eq!(
         v4_dels,
         vec![
+            "rule del fwmark 0x00400000/0x0ff00000 lookup 2024 pref 9000",
+            "rule del fwmark 0x00400000/0x0ff00000 lookup 2024 pref 15000",
             "rule del fwmark 0x00400000/0xfff00000 lookup 2024 pref 9000",
             "rule del fwmark 0x00400000/0xfff00000 lookup 2024 pref 15000",
+            "rule del oif sideveil-tun0 lookup 2022",
         ]
     );
     let v6_dels: Vec<String> = build_all_rule_del_args(IpFamily::V6)
@@ -188,8 +260,11 @@ fn rule_del_cleans_both_9000_and_legacy_15000_and_canary_parsers_validate() {
     assert_eq!(
         v6_dels,
         vec![
+            "-6 rule del fwmark 0x00400000/0x0ff00000 lookup 2024 pref 9000",
+            "-6 rule del fwmark 0x00400000/0x0ff00000 lookup 2024 pref 15000",
             "-6 rule del fwmark 0x00400000/0xfff00000 lookup 2024 pref 9000",
             "-6 rule del fwmark 0x00400000/0xfff00000 lookup 2024 pref 15000",
+            "-6 rule del oif sideveil-tun0 lookup 2022",
         ]
     );
     assert_eq!(
@@ -204,7 +279,7 @@ fn rule_del_cleans_both_9000_and_legacy_15000_and_canary_parsers_validate() {
         "42: sideveil-tun0: <POINTOPOINT,NOARP> mtu 1500 state DOWN"
     ));
     assert!(has_policy_rule(
-        "0:\tfrom all lookup local\n9000:\tfrom all fwmark 0x400000/0xfff00000 lookup 2024\n",
+        "0:\tfrom all lookup local\n9000:\tfrom all fwmark 0x400000/0x0ff00000 lookup 2024\n",
         "9000",
         "2024"
     ));

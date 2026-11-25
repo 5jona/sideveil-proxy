@@ -1,0 +1,15 @@
+{
+  "checkedAtMs": 1700000005000,
+  "items": [
+    {
+      "id": "google_204",
+      "status": "fail",
+      "summary": "HTTP 502 via proxy (upstream node unreachable)",
+      "detail": "http://connectivitycheck.gstatic.com/generate_204",
+      "latencyMs": 312
+    }
+  ],
+  "coreLogTail": [
+    "time=\"2026-01-01T00:00:00Z\" level=warning msg=\"[TCP] dial PROXY --> www.gstatic.com:80 error: connect: connection refused\""
+  ]
+}

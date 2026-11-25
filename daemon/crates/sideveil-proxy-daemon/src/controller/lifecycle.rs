@@ -1,11 +1,10 @@
 //! Mihomo core lifecycle, runtime config synthesis, GeoData seeding, TUN activation,
 //! and fail-safe rollback.
 
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
-use std::fs::File;
-use std::io::{self, Read as _};
-use std::path::{Path, PathBuf};
+mod helpers;
+
+use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,16 +17,18 @@ use proxy_core::state::{load_subscription_yaml, write_atomic};
 use proxy_core::types::{ProxyMode, RoutingMode};
 use tokio::sync::MutexGuard;
 
+#[cfg(test)]
+pub(super) use self::helpers::generate_ephemeral_secret;
+pub(super) use self::helpers::sync_global_selector_if_direct;
+use self::helpers::{
+    activate_tun_or_fallback, replay_selected_nodes, seed_bundled_geodata, wait_for_mihomo_ready,
+};
 use super::ProxyController;
 use super::error::{ControllerError, ControllerResult};
 use crate::mihomo_api::MihomoApiClient;
 use crate::mihomo_proc::ManagedMihomo;
-use crate::routing::{
-    MIHOMO_BYPASS_MARK, RoutingApplyConfig, TUN_DEVICE, apply_tun_routing, canary_probe,
-    rollback_tun_routing, wait_for_tun_interface,
-};
+use crate::routing::{MIHOMO_BYPASS_MARK, TUN_DEVICE, rollback_tun_routing};
 
-const GEODATA_FILES: &[&str] = &["country.mmdb", "geoip.metadb", "geosite.dat", "geoip.dat"];
 const MIHOMO_READY_TIMEOUT: Duration = Duration::from_secs(12);
 
 impl ProxyController {
@@ -55,13 +56,13 @@ impl ProxyController {
                 g.state.proxy_mode,
                 g.state.routing_mode,
                 g.state.mixed_port,
-                ProxySynthesisOptions::from_advanced(&g.state.advanced),
+                ProxySynthesisOptions::from_settings(&g.state.advanced, &g.state.app_routing),
                 g.routing_apply_config(),
                 g.next_generation,
             )
         };
 
-        let secret = generate_ephemeral_secret()?;
+        let secret = self::helpers::generate_ephemeral_secret()?;
         let controller_addr = format!("127.0.0.1:{DEFAULT_CONTROLLER_PORT}");
         let cfg_opts = RuntimeConfigOptions {
             mixed_port,
@@ -156,7 +157,8 @@ impl ProxyController {
             g.controller_secret = None;
             g.last_traffic_sample = None;
             g.last_error = Some(reason);
-            g.fallback_active = true;
+            // `fallback_active` strictly denotes Mihomo still running locally after TUN rollback.
+            g.fallback_active = false;
             g.snapshot_status(core_available)
         };
         self.emit_status(&status);
@@ -180,7 +182,7 @@ impl ProxyController {
                 g.state.proxy_mode,
                 g.state.routing_mode,
                 g.state.mixed_port,
-                ProxySynthesisOptions::from_advanced(&g.state.advanced),
+                ProxySynthesisOptions::from_settings(&g.state.advanced, &g.state.app_routing),
                 g.api.clone(),
                 g.controller_secret.clone(),
             )
@@ -275,111 +277,4 @@ impl ProxyController {
             managed.stop().await;
         }
     }
-}
-
-/// Seeds bundled GeoData files from `<module_dir>/geodata/` into `<data_dir>/runtime/` if missing.
-pub(super) fn seed_bundled_geodata(mihomo_bin: &Path, work_dir: &Path) {
-    let Some(geodata_dir) = mihomo_bin
-        .parent()
-        .and_then(Path::parent)
-        .map(|root| root.join("geodata"))
-    else {
-        return;
-    };
-    if !geodata_dir.is_dir() {
-        return;
-    }
-    for name in GEODATA_FILES {
-        let src = geodata_dir.join(name);
-        let dst = work_dir.join(name);
-        let dst_ok = std::fs::metadata(&dst).is_ok_and(|m| m.is_file() && m.len() > 0);
-        if !dst_ok && src.is_file() {
-            let _ = std::fs::copy(&src, &dst);
-        }
-    }
-}
-
-/// Automatically switches Mihomo's built-in `GLOBAL` selector away from `DIRECT` to the
-/// primary strategy group when `proxyMode == Global`.
-pub(super) async fn sync_global_selector_if_direct(api: &MihomoApiClient, group_order: &[String]) {
-    let Ok(groups) = api.list_groups(group_order, true).await else {
-        return;
-    };
-    let Some(global_group) = groups.iter().find(|g| g.name == "GLOBAL") else {
-        return;
-    };
-    if !global_group.selected.is_empty() && global_group.selected != "DIRECT" {
-        return;
-    }
-    let candidate = groups
-        .iter()
-        .find(|g| g.name != "GLOBAL" && g.selectable)
-        .or_else(|| groups.iter().find(|g| g.name != "GLOBAL"))
-        .map(|g| g.name.as_str())
-        .or_else(|| {
-            global_group
-                .nodes
-                .iter()
-                .map(|n| n.name.as_str())
-                .find(|name| *name != "DIRECT" && *name != "REJECT")
-        });
-    if let Some(target) = candidate {
-        let _ = api.select_node("GLOBAL", target).await;
-    }
-}
-
-async fn activate_tun_or_fallback(
-    routing_mode: RoutingMode,
-    mixed_port: u16,
-    routing_cfg: &RoutingApplyConfig,
-) -> (bool, Option<String>) {
-    if routing_mode != RoutingMode::Tun {
-        return (false, None);
-    }
-    let tun_result = async {
-        wait_for_tun_interface(TUN_DEVICE, Duration::from_secs(4)).await?;
-        apply_tun_routing(TUN_DEVICE, routing_cfg).await?;
-        canary_probe(TUN_DEVICE, mixed_port).await
-    }
-    .await;
-    match tun_result {
-        Ok(()) => (false, None),
-        Err(err) => {
-            rollback_tun_routing().await;
-            (true, Some(format!("TUN rollback -> local fallback: {err}")))
-        }
-    }
-}
-
-async fn replay_selected_nodes(api: &MihomoApiClient, selections: &BTreeMap<String, String>) {
-    for (group, node) in selections {
-        let _ = api.select_node(group, node).await;
-    }
-}
-
-async fn wait_for_mihomo_ready(api: &MihomoApiClient, timeout: Duration) -> Option<String> {
-    let deadline = tokio::time::Instant::now() + timeout;
-    loop {
-        if let Ok(ver) = api.get_version().await {
-            return Some(ver);
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return None;
-        }
-        tokio::time::sleep(Duration::from_millis(120)).await;
-    }
-}
-
-/// Generates a 192-bit OS CSPRNG hex bearer token (`sv-<48_hex>`) from `/dev/urandom`.
-pub(super) fn generate_ephemeral_secret() -> ControllerResult<String> {
-    let mut bytes = [0u8; 24];
-    File::open("/dev/urandom")
-        .and_then(|mut file| file.read_exact(&mut bytes))
-        .map_err(ControllerError::Csprng)?;
-    let mut out = String::with_capacity(3 + bytes.len() * 2);
-    out.push_str("sv-");
-    for byte in bytes {
-        let _ = write!(out, "{byte:02x}");
-    }
-    Ok(out)
 }

@@ -143,3 +143,104 @@ async fn probe_openclash_gateway_matches_mock_server_and_rejects_non_clash() {
     assert!(probe_openclash_gateway(IpAddr::V4(Ipv4Addr::LOCALHOST), port).await);
     let _ = server.await;
 }
+
+#[test]
+fn manual_override_resets_only_between_known_distinct_environments() {
+    assert!(!should_reset_manual_override(
+        SmartNetworkEnv::Unknown,
+        None,
+        SmartNetworkEnv::TrustedWifi,
+        Some("HomeWifi-5G")
+    ));
+    assert!(!should_reset_manual_override(
+        SmartNetworkEnv::TrustedWifi,
+        Some("HomeWifi-5G"),
+        SmartNetworkEnv::Unknown,
+        None
+    ));
+    assert!(!should_reset_manual_override(
+        SmartNetworkEnv::TrustedWifi,
+        Some("HomeWifi-5G"),
+        SmartNetworkEnv::TrustedWifi,
+        Some("HomeWifi-5G")
+    ));
+    assert!(should_reset_manual_override(
+        SmartNetworkEnv::TrustedWifi,
+        Some("HomeWifi-5G"),
+        SmartNetworkEnv::External,
+        None
+    ));
+    assert!(should_reset_manual_override(
+        SmartNetworkEnv::TrustedWifi,
+        Some("HomeWifi-5G"),
+        SmartNetworkEnv::TrustedWifi,
+        Some("Office-5G")
+    ));
+}
+
+#[test]
+fn substantive_network_switch_detects_transport_gateway_and_ssid_changes() {
+    let wifi_home = ActiveNetworkFingerprint {
+        transport: NetworkTransportKind::Wifi,
+        gateway: Some("192.0.2.1".to_owned()),
+        ssid: Some("HomeWifi-5G".to_owned()),
+    };
+    let cellular = ActiveNetworkFingerprint {
+        transport: NetworkTransportKind::Cellular,
+        gateway: None,
+        ssid: None,
+    };
+    let wifi_transient_no_ssid = ActiveNetworkFingerprint {
+        transport: NetworkTransportKind::Wifi,
+        gateway: Some("192.0.2.1".to_owned()),
+        ssid: None,
+    };
+    let wifi_other_gw = ActiveNetworkFingerprint {
+        transport: NetworkTransportKind::Wifi,
+        gateway: Some("198.51.100.1".to_owned()),
+        ssid: None,
+    };
+    assert!(!is_substantive_network_switch(None, &wifi_home));
+    assert!(is_substantive_network_switch(Some(&wifi_home), &cellular));
+    assert!(!is_substantive_network_switch(
+        Some(&wifi_home),
+        &wifi_transient_no_ssid
+    ));
+    assert!(is_substantive_network_switch(
+        Some(&wifi_home),
+        &wifi_other_gw
+    ));
+}
+
+#[tokio::test]
+async fn transient_wifi_none_ssid_preserves_env_on_unchanged_gateway() {
+    let mut cfg = enabled_cfg();
+    cfg.probe_openclash = false;
+    let prev = PreviousSmartContext {
+        environment: SmartNetworkEnv::TrustedWifi,
+        fingerprint: ActiveNetworkFingerprint {
+            transport: NetworkTransportKind::Wifi,
+            gateway: Some("192.0.2.1".to_owned()),
+            ssid: Some("HomeWifi-5G".to_owned()),
+        },
+    };
+    let same_gw_snap = NetworkContextSnapshot {
+        transport: NetworkTransportKind::Wifi,
+        ssid: None,
+        gateway: Some("192.0.2.1".to_owned()),
+        ..NetworkContextSnapshot::default()
+    };
+    let preserved = detect_network_environment(&cfg, Some(&same_gw_snap), Some(&prev)).await;
+    assert_eq!(preserved.environment, SmartNetworkEnv::TrustedWifi);
+    assert_eq!(preserved.current_ssid.as_deref(), Some("HomeWifi-5G"));
+
+    let diff_gw_snap = NetworkContextSnapshot {
+        transport: NetworkTransportKind::Wifi,
+        ssid: None,
+        gateway: Some("198.51.100.1".to_owned()),
+        ..NetworkContextSnapshot::default()
+    };
+    let changed = detect_network_environment(&cfg, Some(&diff_gw_snap), Some(&prev)).await;
+    assert_eq!(changed.environment, SmartNetworkEnv::External);
+    assert!(changed.current_ssid.is_none());
+}

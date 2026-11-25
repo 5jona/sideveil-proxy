@@ -336,6 +336,9 @@ pub struct DiagnosticCheckItem {
 pub struct DiagnosticsResponse {
     pub checked_at_ms: u64,
     pub items: Vec<DiagnosticCheckItem>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub core_log_tail: Option<Vec<String>>,
 }
 
 fn default_nodes_list_response_live() -> bool {

@@ -36,6 +36,7 @@ pub fn build_ipv6_reject_plan(ipt6_bin: &str) -> Vec<CmdSpec> {
             "-t", "filter", "-A", CHAIN_FLT, "-o", iface, "-j", "RETURN",
         ]));
     }
+    push_link_local_dns_reject_rules(&mut cmds, ipt6_bin);
     for cidr in BYPASS_CIDRS_V6 {
         cmds.push(f(&[
             "-t", "filter", "-A", CHAIN_FLT, "-d", cidr, "-j", "RETURN",
@@ -119,9 +120,51 @@ pub(super) fn push_filter_chain(
         icmp_port_unreach,
     ]));
 
+    if family == IpFamily::V6 {
+        push_link_local_dns_reject_rules(cmds, ipt_bin);
+    }
+
     if opts.quic_mode == QuicMode::Reject {
         push_quic_reject_rules(cmds, ipt_bin, icmp_port_unreach, opts);
     }
+}
+
+fn push_link_local_dns_reject_rules(cmds: &mut Vec<CmdSpec>, ipt6_bin: &str) {
+    let f = |args: &[&str]| ipt_must(ipt6_bin, args);
+    // Fast-reject link-local IPv6 DNS (e.g. router fe80::1:53) so Android `netd` immediately falls
+    // back to an IPv4/ULA/global resolver that is hijacked into TUN without leaking DNS.
+    cmds.push(f(&[
+        "-t",
+        "filter",
+        "-A",
+        CHAIN_FLT,
+        "-d",
+        "fe80::/10",
+        "-p",
+        "udp",
+        "--dport",
+        "53",
+        "-j",
+        "REJECT",
+        "--reject-with",
+        "icmp6-port-unreachable",
+    ]));
+    cmds.push(f(&[
+        "-t",
+        "filter",
+        "-A",
+        CHAIN_FLT,
+        "-d",
+        "fe80::/10",
+        "-p",
+        "tcp",
+        "--dport",
+        "53",
+        "-j",
+        "REJECT",
+        "--reject-with",
+        "tcp-reset",
+    ]));
 }
 
 fn push_quic_reject_rules(

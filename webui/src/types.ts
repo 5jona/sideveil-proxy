@@ -11,6 +11,7 @@ export {
   formatExpireCountdown,
   formatExpireDate,
   formatSpeed,
+  formatUpdatedRelative,
 } from './formatters.ts';
 export * from './generated/proxyContract.ts';
 export * from './generated/proxyModels.ts';

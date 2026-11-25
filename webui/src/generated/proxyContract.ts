@@ -42,7 +42,7 @@ export const PROXY_DEFAULTS = {
   DEFAULT_OPENCLASH_PORT: 9090,
   DEFAULT_AUTO_UPDATE_HOURS: 24,
   DEFAULT_DELAY_TEST_URL: 'http://www.gstatic.com/generate_204',
-  DEFAULT_DELAY_TIMEOUT_MS: 3000,
+  DEFAULT_DELAY_TIMEOUT_MS: 5000,
 } as const;
 
 /** Shared JSON-RPC 2.0 and SideVeil Proxy domain error codes. */

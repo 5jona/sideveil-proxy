@@ -10,26 +10,29 @@ import {
   cloneGroups,
   cloneSettings,
   cloneStatus,
-  cloneSubscription,
   createInitialMockGroups,
   createInitialMockSettings,
   createInitialMockStatus,
   createInitialMockSubscriptions,
-  redactDisplayUrl,
   syntheticDelayForNode,
 } from './mockProxyFixtures.ts';
+import {
+  buildMockSubscriptionList,
+  deleteMockSubscription,
+  evaluateMockSmartToggle,
+  importMockSubscription,
+  type MockSubStore,
+  refreshMockSubscription,
+  selectMockSubscription,
+  updateMockSubscription,
+} from './mockProxySubscriptions.ts';
 import {
   buildMockDiagnostics,
   buildMockTraffic,
   createInitialMockConnections,
   filterMockConnections,
 } from './mockProxyTelemetry.ts';
-import {
-  APP_ROUTING_MODE_VALUES,
-  PROXY_METHODS,
-  type ProxyRpcMethodMap,
-  type SubscriptionSummary,
-} from './types.ts';
+import { APP_ROUTING_MODE_VALUES, PROXY_METHODS, type ProxyRpcMethodMap } from './types.ts';
 
 type ProxyRpcHandlers = {
   [M in keyof ProxyRpcMethodMap]: (
@@ -49,12 +52,22 @@ export function createMockProxyHandlers(): MockProxyHandlers {
   let probeTick = 1;
   let trafficTick = 1;
   let groupsUpdatedAtMs = now;
+  let mockClipboardText = 'https://sub.example.invalid/clash';
 
   const status = createInitialMockStatus();
   const settings = createInitialMockSettings();
   let subscriptions = createInitialMockSubscriptions(now);
   const groups = createInitialMockGroups();
   let connections = createInitialMockConnections();
+
+  const subStore: MockSubStore = {
+    nextSeq: () => subSeq++,
+    getList: () => subscriptions,
+    setList: (next) => {
+      subscriptions = next;
+    },
+    status,
+  };
 
   const applyNodeDelay = (nodeName: string, delayMs: number): void => {
     for (const group of groups) {
@@ -68,11 +81,6 @@ export function createMockProxyHandlers(): MockProxyHandlers {
     groupsUpdatedAtMs = Date.now();
   };
 
-  const buildSubList = () => ({
-    subscriptions: subscriptions.map(cloneSubscription),
-    ...(status.activeSubscriptionId !== undefined ? { activeId: status.activeSubscriptionId } : {}),
-  });
-
   const handlers: ProxyRpcHandlers = {
     [PROXY_METHODS.PROXY_GET_STATUS]: () => cloneStatus(status),
 
@@ -82,6 +90,7 @@ export function createMockProxyHandlers(): MockProxyHandlers {
           throw new Error('请先导入并启用订阅后再启动代理');
         }
         status.running = p.enabled;
+        settings.smartState.autoPaused = false;
         if (p.enabled) {
           status.fallbackActive = false;
           delete status.lastError;
@@ -116,6 +125,7 @@ export function createMockProxyHandlers(): MockProxyHandlers {
     [PROXY_METHODS.PROXY_ROLLBACK_NETWORK]: () => {
       status.running = false;
       status.fallbackActive = false;
+      settings.smartState.autoPaused = false;
       delete status.lastError;
       return cloneStatus(status);
     },
@@ -133,34 +143,7 @@ export function createMockProxyHandlers(): MockProxyHandlers {
       return cloneSettings(settings);
     },
 
-    [PROXY_METHODS.PROXY_EVALUATE_SMART_TOGGLE]: () => {
-      const ssid = settings.smartState.currentSsid;
-      const isTrusted = ssid != null && settings.smartToggle.trustedSsids.includes(ssid);
-      if (isTrusted) {
-        settings.smartState.environment = 'trusted_wifi';
-        settings.smartState.reason = `Trusted Wi-Fi matched (${ssid})`;
-        if (
-          settings.smartToggle.enabled &&
-          settings.smartToggle.autoDisableOnLan &&
-          status.running
-        ) {
-          status.running = false;
-          settings.smartState.autoPaused = true;
-        }
-      } else {
-        settings.smartState.environment = 'external';
-        settings.smartState.reason = 'External network detected';
-        if (
-          settings.smartToggle.enabled &&
-          settings.smartToggle.autoEnableOutsideLan &&
-          settings.smartState.autoPaused
-        ) {
-          status.running = true;
-          settings.smartState.autoPaused = false;
-        }
-      }
-      return cloneSettings(settings);
-    },
+    [PROXY_METHODS.PROXY_EVALUATE_SMART_TOGGLE]: () => evaluateMockSmartToggle(settings, status),
 
     [PROXY_METHODS.PROXY_SET_APP_ROUTING]: (p) => {
       if (p?.mode && APP_ROUTING_MODE_VALUES.includes(p.mode)) {
@@ -195,102 +178,19 @@ export function createMockProxyHandlers(): MockProxyHandlers {
       filterMockConnections(connections, status.running, p),
 
     [PROXY_METHODS.PROXY_RUN_DIAGNOSTICS]: () =>
-      buildMockDiagnostics(status.running, status.routingMode, settings.advanced.ipv6),
+      buildMockDiagnostics(
+        status.running,
+        status.routingMode,
+        settings.advanced.ipv6,
+        status.mixedPort,
+      ),
 
-    [PROXY_METHODS.PROXY_UPDATE_SUBSCRIPTION]: (p) => {
-      const id = typeof p?.id === 'string' ? p.id : '';
-      const target = subscriptions.find((item) => item.id === id);
-      if (!target) throw new Error('subscription not found');
-      const newName = typeof p?.name === 'string' ? p.name.trim() : undefined;
-      const newUrl = typeof p?.url === 'string' ? p.url.trim() : undefined;
-      if (newName !== undefined && !newName) throw new Error('subscription name cannot be empty');
-      if (newUrl !== undefined && !newUrl) throw new Error('subscription URL cannot be empty');
-      if (newName === undefined && newUrl === undefined) {
-        throw new Error('at least one of name or url must be provided');
-      }
-      if (newName !== undefined) target.name = newName;
-      if (newUrl !== undefined) {
-        target.hasRemoteUrl = true;
-        target.displayUrl = redactDisplayUrl(newUrl) ?? target.displayUrl;
-        delete target.lastError;
-      }
-      target.updatedAtMs = Date.now();
-      return { subscription: cloneSubscription(target) };
-    },
-
-    [PROXY_METHODS.SUBSCRIPTION_LIST]: () => buildSubList(),
-
-    [PROXY_METHODS.SUBSCRIPTION_IMPORT]: (p) => {
-      const rawName = typeof p?.name === 'string' ? p.name.trim() : '';
-      const rawUrl = typeof p?.url === 'string' ? p.url.trim() : '';
-      const rawYaml = typeof p?.rawYaml === 'string' ? p.rawYaml.trim() : '';
-      if (!rawName) throw new Error('订阅名称不能为空');
-      if (!rawUrl && !rawYaml) throw new Error('请提供订阅链接或 YAML 内容');
-      const id = `sub-mock-${subSeq++}`;
-      const hasRemoteUrl = rawUrl.length > 0;
-      const displayUrl = hasRemoteUrl ? redactDisplayUrl(rawUrl) : undefined;
-      const created: SubscriptionSummary = {
-        id,
-        name: rawName,
-        hasRemoteUrl,
-        nodeCount: 5,
-        groupCount: 4,
-        updatedAtMs: Date.now(),
-        ...(displayUrl !== undefined ? { displayUrl } : {}),
-        ...(hasRemoteUrl
-          ? {
-              userInfo: {
-                uploadBytes: 536_870_912,
-                downloadBytes: 2_147_483_648,
-                totalBytes: 107_374_182_400,
-                expireEpochSecs: 1893456000,
-              },
-            }
-          : {}),
-      };
-      subscriptions = [...subscriptions, created];
-      if (p?.activate !== false) {
-        status.activeSubscriptionId = created.id;
-      }
-      return {
-        subscription: cloneSubscription(created),
-        ...(status.activeSubscriptionId !== undefined
-          ? { activeId: status.activeSubscriptionId }
-          : {}),
-      };
-    },
-
-    [PROXY_METHODS.SUBSCRIPTION_REFRESH]: (p) => {
-      const id = typeof p?.id === 'string' ? p.id : '';
-      const target = subscriptions.find((item) => item.id === id);
-      if (!target) throw new Error(`未找到订阅: ${id}`);
-      target.updatedAtMs = Date.now();
-      delete target.lastError;
-      return { subscription: cloneSubscription(target) };
-    },
-
-    [PROXY_METHODS.SUBSCRIPTION_SELECT]: (p) => {
-      const id = typeof p?.id === 'string' ? p.id : '';
-      const target = subscriptions.find((item) => item.id === id);
-      if (!target) throw new Error(`未找到订阅: ${id}`);
-      status.activeSubscriptionId = target.id;
-      return cloneStatus(status);
-    },
-
-    [PROXY_METHODS.SUBSCRIPTION_DELETE]: (p) => {
-      const id = typeof p?.id === 'string' ? p.id : '';
-      subscriptions = subscriptions.filter((item) => item.id !== id);
-      if (status.activeSubscriptionId === id) {
-        const nextId = subscriptions[0]?.id;
-        if (nextId !== undefined) {
-          status.activeSubscriptionId = nextId;
-        } else {
-          delete status.activeSubscriptionId;
-          status.running = false;
-        }
-      }
-      return buildSubList();
-    },
+    [PROXY_METHODS.PROXY_UPDATE_SUBSCRIPTION]: (p) => updateMockSubscription(subStore, p),
+    [PROXY_METHODS.SUBSCRIPTION_LIST]: () => buildMockSubscriptionList(subStore),
+    [PROXY_METHODS.SUBSCRIPTION_IMPORT]: (p) => importMockSubscription(subStore, p),
+    [PROXY_METHODS.SUBSCRIPTION_REFRESH]: (p) => refreshMockSubscription(subStore, p),
+    [PROXY_METHODS.SUBSCRIPTION_SELECT]: (p) => selectMockSubscription(subStore, p),
+    [PROXY_METHODS.SUBSCRIPTION_DELETE]: (p) => deleteMockSubscription(subStore, p),
 
     [PROXY_METHODS.NODES_LIST]: () => {
       if (status.activeSubscriptionId == null) {
@@ -368,7 +268,12 @@ export function createMockProxyHandlers(): MockProxyHandlers {
       return { panel: { themeId: 'coloros-glass', colorMode: 'system' } };
     }
     if (method === 'haptics.trigger') return { ok: true };
-    if (method === 'clipboard.get') return { text: 'https://sub.example.invalid/clash' };
+    if (method === 'clipboard.get') return { text: mockClipboardText };
+    if (method === 'clipboard.set') {
+      const text = (params as { text?: unknown } | undefined)?.text;
+      if (typeof text === 'string') mockClipboardText = text;
+      return { ok: true };
+    }
     return onMockPluginInvoke(method, params);
   };
 

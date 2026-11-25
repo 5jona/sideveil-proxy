@@ -8,6 +8,7 @@ mod settings;
 #[cfg(test)]
 mod settings_tests;
 mod slot;
+mod smart;
 mod subscriptions;
 mod telemetry;
 #[cfg(test)]
@@ -24,7 +25,7 @@ use proxy_core::rpc::{NodesListResponse, events, methods};
 use proxy_core::state::{
     PersistedState, load_state, remove_subscription_yaml, save_state, save_subscription_yaml,
 };
-use proxy_core::types::{ProxyGroupView, ProxyStatusResponse};
+use proxy_core::types::{ProxyGroupView, ProxyStatusResponse, SmartNetworkEnv};
 use serde_json::{Value, json};
 use sideveil_plugin_sdk::{CancellationToken, PluginRpcError};
 use sideveil_protocol::rpc::HostEventEnvelope;
@@ -32,6 +33,7 @@ use tokio::sync::{Mutex, broadcast};
 
 use self::error::{ControllerError, ControllerResult};
 use self::slot::RuntimeSlot;
+use crate::smart_toggle::detect_network_environment;
 
 /// Primary SideVeil Proxy state machine and JSON-RPC 2.0 request handler.
 #[derive(Debug)]
@@ -68,13 +70,42 @@ impl ProxyController {
     }
 
     /// Restores the proxy core at daemon boot if `enabled` and an active subscription are persisted.
+    /// When smart-toggle is enabled, probes the gateway first to avoid grabbing traffic on an
+    /// OpenClash side-router LAN.
     pub async fn startup_restore(self: &Arc<Self>) {
         let life = self.lifecycle_lock.lock().await;
-        let should_start = {
+        let (should_start, smart_cfg) = {
             let g = self.inner.lock().await;
-            g.state.enabled && g.state.active_subscription_id.is_some()
+            (
+                g.state.enabled && g.state.active_subscription_id.is_some(),
+                g.state.smart_toggle.clone(),
+            )
         };
-        if should_start && let Err(err) = self.start_core_locked(&life).await {
+        if !should_start {
+            return;
+        }
+        if smart_cfg.enabled && smart_cfg.auto_disable_on_lan {
+            let detected = detect_network_environment(&smart_cfg, None, None).await;
+            if matches!(
+                detected.environment,
+                SmartNetworkEnv::Openclash | SmartNetworkEnv::TrustedWifi
+            ) {
+                let core_available = self.is_core_available().await;
+                let status = {
+                    let mut g = self.inner.lock().await;
+                    g.smart_state.environment = detected.environment;
+                    g.smart_state.current_ssid = detected.current_ssid;
+                    g.smart_state.reason = Some(detected.reason);
+                    g.smart_state.auto_paused = true;
+                    g.fallback_active = false;
+                    g.snapshot_status(core_available)
+                };
+                drop(life);
+                self.emit_status(&status);
+                return;
+            }
+        }
+        if let Err(err) = self.start_core_locked(&life).await {
             self.inner.lock().await.last_error = Some(err.to_string());
         }
     }

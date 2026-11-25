@@ -82,6 +82,30 @@ test('all source and test files under webui/src, webui/test, and daemon/crates s
   );
 });
 
+test('all authored files under webui/src (excluding generated) and webui/test stay within 300 lines', () => {
+  const generatedDir = path.join(WEBUI_ROOT, 'src/generated');
+  const roots = [path.join(WEBUI_ROOT, 'src'), path.join(WEBUI_ROOT, 'test')];
+  const extensions = ['.ts', '.tsx', '.mjs', '.css'];
+  const violations = [];
+
+  for (const root of roots) {
+    for (const file of walkFiles(root, extensions)) {
+      if (file.startsWith(generatedDir)) continue;
+      const raw = fs.readFileSync(file, 'utf8');
+      const lines = raw.endsWith('\n') ? raw.split('\n').length - 1 : raw.split('\n').length;
+      if (lines > 300) {
+        violations.push(`${path.relative(REPO_ROOT, file)} (${lines} lines)`);
+      }
+    }
+  }
+
+  assert.deepEqual(
+    violations,
+    [],
+    `WebUI source/test files exceeding 300-line limit:\n${violations.join('\n')}`,
+  );
+});
+
 test('webui/src never accesses raw bridge globals or hardcodes FPS ceilings', () => {
   const files = walkFiles(path.join(WEBUI_ROOT, 'src'), ['.ts', '.tsx', '.css']);
   assert.ok(files.length > 0, 'Expected webui/src source files to exist');

@@ -46,6 +46,11 @@ impl StderrRing {
     fn snapshot(&self) -> String {
         self.lines.iter().cloned().collect::<Vec<_>>().join(" | ")
     }
+
+    fn recent_lines(&self, max_lines: usize) -> Vec<String> {
+        let skip = self.lines.len().saturating_sub(max_lines);
+        self.lines.iter().skip(skip).cloned().collect()
+    }
 }
 
 fn s_trunc(s: &str) -> &str {
@@ -195,6 +200,14 @@ impl ManagedMihomo {
         self.stderr_ring
             .lock()
             .map(|g| g.snapshot())
+            .unwrap_or_default()
+    }
+
+    /// Returns up to `max_lines` most recent non-empty `stderr` lines from the ring buffer.
+    pub fn recent_stderr_lines(&self, max_lines: usize) -> Vec<String> {
+        self.stderr_ring
+            .lock()
+            .map(|g| g.recent_lines(max_lines))
             .unwrap_or_default()
     }
 

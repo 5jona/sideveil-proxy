@@ -1,9 +1,9 @@
 /**
  * Per-application split-tunneling configuration card (`off` / `bypass` / `allowlist`)
- * with quick package entry and removable package chips.
+ * with 1-tap foreground app addition, empty-allowlist guard, and removable package chips.
  */
 
-import { Badge, Button, Card, Input, SegmentedControl } from '@gojona/ui';
+import { Badge, Button, Card, Input, SegmentedControl, StatusBanner } from '@gojona/ui';
 import { Layers, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { isValidPackageName } from '../appRoutingHelpers.ts';
@@ -39,6 +39,8 @@ function modeSummary(mode: AppRoutingMode): {
 /** Props for {@link AppRoutingCard}. */
 export interface AppRoutingCardProps {
   appRouting: AppRoutingConfig;
+  tunEffective?: boolean;
+  foregroundPackage?: string | null;
   busy?: boolean;
   saving?: boolean;
   onSetAppRouting: (params: SetAppRoutingParams, toastMessage?: string) => Promise<void> | void;
@@ -49,6 +51,8 @@ export interface AppRoutingCardProps {
  */
 export function AppRoutingCard({
   appRouting,
+  tunEffective = true,
+  foregroundPackage = null,
   busy = false,
   saving = false,
   onSetAppRouting,
@@ -58,6 +62,9 @@ export function AppRoutingCard({
 
   const disabled = busy || saving;
   const meta = modeSummary(appRouting.mode);
+  const fgPkg = foregroundPackage?.trim() ?? '';
+  const canQuickAddForeground =
+    fgPkg.length > 0 && isValidPackageName(fgPkg) && !appRouting.packages.includes(fgPkg);
 
   const handleModeChange = (mode: AppRoutingMode) => {
     if (mode === appRouting.mode || disabled) return;
@@ -68,6 +75,12 @@ export function AppRoutingCard({
           ? '已切换至绕过模式（黑名单直连）'
           : '已切换至白名单模式（仅代理选中）';
     void onSetAppRouting({ mode, packages: appRouting.packages }, label);
+  };
+
+  const addPackageInternal = (pkg: string) => {
+    const nextMode: AppRoutingMode = appRouting.mode === 'off' ? 'bypass' : appRouting.mode;
+    const nextPackages = [...appRouting.packages, pkg];
+    void onSetAppRouting({ mode: nextMode, packages: nextPackages }, `已添加 ${pkg} 至分流列表`);
   };
 
   const handleAddPackage = () => {
@@ -82,13 +95,8 @@ export function AppRoutingCard({
       return;
     }
     setPkgError(null);
-    const nextMode: AppRoutingMode = appRouting.mode === 'off' ? 'bypass' : appRouting.mode;
-    const nextPackages = [...appRouting.packages, trimmed];
     setPkgInput('');
-    void onSetAppRouting(
-      { mode: nextMode, packages: nextPackages },
-      `已添加 ${trimmed} 至分流列表`,
-    );
+    addPackageInternal(trimmed);
   };
 
   const handleRemovePackage = (target: string) => {
@@ -127,6 +135,40 @@ export function AppRoutingCard({
       />
 
       <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">{meta.hint}</p>
+
+      {!tunEffective && appRouting.mode !== 'off' ? (
+        <StatusBanner
+          tone="warning"
+          title="当前未处于 TUN 透明接管模式"
+          description="分应用分流依赖内核 TUN 规则；在纯本地端口或降级模式下不会拦截应用流量。"
+        />
+      ) : null}
+
+      {appRouting.mode === 'allowlist' && appRouting.packages.length === 0 ? (
+        <StatusBanner
+          tone="warning"
+          title="白名单列表为空（全机应用均不走代理）"
+          description="请添加至少一个需要走代理的应用包名，或切换回「绕过直连 / 关闭」模式。"
+        />
+      ) : null}
+
+      {canQuickAddForeground ? (
+        <div className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-1.5">
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--text-secondary)]">
+            前台：{fgPkg}
+          </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={disabled}
+            aria-label={`将当前前台应用 ${fgPkg} 加入分流列表`}
+            onClick={() => addPackageInternal(fgPkg)}
+          >
+            <Plus className="size-3" />
+            <span>加入当前应用</span>
+          </Button>
+        </div>
+      ) : null}
 
       <div className="flex items-center gap-1.5">
         <div className="min-w-0 flex-1">
@@ -190,7 +232,7 @@ export function AppRoutingCard({
         </ul>
       ) : (
         <p className="text-[11px] text-[var(--text-secondary)]">
-          暂无已配置包名。添加包名后可在「绕过直连」或「仅代理选中」模式下立即热生效。
+          暂无已配置包名。添加包名后在 TUN「绕过直连」或「仅代理选中」模式下立即热生效。
         </p>
       )}
     </Card>

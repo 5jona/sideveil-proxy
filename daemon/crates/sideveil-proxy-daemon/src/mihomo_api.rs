@@ -1,5 +1,7 @@
 //! Async HTTP REST client for the local Mihomo External Controller API.
 
+#[cfg(test)]
+mod tests;
 mod views;
 
 use std::collections::{BTreeMap, HashMap};
@@ -54,6 +56,16 @@ struct ProxiesResp {
 #[derive(Debug, Deserialize)]
 struct DelayResp {
     delay: u32,
+}
+
+const MAX_DELAY_HTTP_TIMEOUT_MS: u64 = 18_000;
+
+fn delay_http_timeout(timeout_ms: u32, overhead_ms: u64) -> Duration {
+    Duration::from_millis(
+        u64::from(timeout_ms)
+            .saturating_add(overhead_ms)
+            .min(MAX_DELAY_HTTP_TIMEOUT_MS),
+    )
 }
 
 impl MihomoApiClient {
@@ -197,7 +209,7 @@ impl MihomoApiClient {
             .get(format!("{}/proxies/{encoded_node}/delay", self.base_url))
             .bearer_auth(&self.secret)
             .query(&[("url", test_url), ("timeout", &timeout_ms.to_string())])
-            .timeout(Duration::from_millis(u64::from(timeout_ms) + 2000))
+            .timeout(delay_http_timeout(timeout_ms, 2_000))
             .send()
             .await?;
         let status = resp.status();
@@ -212,6 +224,7 @@ impl MihomoApiClient {
     }
 
     /// Probes latency across all nodes in `group` via `GET /group/{group}/delay`.
+    /// Gracefully returns an empty map when Mihomo responds with HTTP 503/504 (entire group timed out).
     pub async fn test_group_delay(
         &self,
         group: &str,
@@ -224,10 +237,13 @@ impl MihomoApiClient {
             .get(format!("{}/group/{encoded_group}/delay", self.base_url))
             .bearer_auth(&self.secret)
             .query(&[("url", test_url), ("timeout", &timeout_ms.to_string())])
-            .timeout(Duration::from_millis(u64::from(timeout_ms) + 8000))
+            .timeout(delay_http_timeout(timeout_ms, 3_000))
             .send()
             .await?;
         let status = resp.status();
+        if matches!(status.as_u16(), 503 | 504) {
+            return Ok(BTreeMap::new());
+        }
         if !status.is_success() {
             return Err(MihomoApiError::Status {
                 status: status.as_u16(),

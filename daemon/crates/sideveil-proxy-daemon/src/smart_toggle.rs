@@ -1,19 +1,19 @@
 //! OpenClash-aware network environment detection and smart proxy auto-toggle state machine.
 
+mod probe;
 #[cfg(test)]
 mod tests;
 
-use std::net::{IpAddr, Ipv4Addr};
-use std::time::Duration;
+use std::net::IpAddr;
 
 use proxy_core::types::{SmartNetworkEnv, SmartToggleConfig};
-use reqwest::Client;
-use serde_json::Value;
 use sideveil_protocol::sensor::{NetworkContextSnapshot, NetworkTransportKind};
 
-const OPENCLASH_PROBE_TIMEOUT: Duration = Duration::from_millis(1200);
-const RTF_UP: u32 = 0x1;
-const RTF_GATEWAY: u32 = 0x2;
+#[cfg(test)]
+pub(crate) use self::probe::{
+    is_clash_version_json, parse_default_ipv4_gateway, probe_openclash_gateway,
+};
+use self::probe::{read_default_ipv4_gateway, try_probe_openclash};
 
 /// Concrete lifecycle action emitted by [`decide_smart_action`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,24 @@ pub(crate) enum SmartToggleAction {
     ResumeProxy,
 }
 
+/// Normalized fingerprint of the active physical network used to detect substantive transitions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ActiveNetworkFingerprint {
+    /// Active Android transport (`Wifi`, `Cellular`, `Ethernet`, etc.).
+    pub(crate) transport: NetworkTransportKind,
+    /// Normalized default gateway IP string when known.
+    pub(crate) gateway: Option<String>,
+    /// Normalized Wi-Fi SSID when known.
+    pub(crate) ssid: Option<String>,
+}
+
+/// Previous classified smart-toggle environment and physical network fingerprint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PreviousSmartContext {
+    pub(crate) environment: SmartNetworkEnv,
+    pub(crate) fingerprint: ActiveNetworkFingerprint,
+}
+
 /// Snapshot of a single network environment evaluation pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DetectedNetwork {
@@ -33,8 +51,52 @@ pub(crate) struct DetectedNetwork {
     pub(crate) environment: SmartNetworkEnv,
     /// Normalized current Wi-Fi SSID when known.
     pub(crate) current_ssid: Option<String>,
+    /// Normalized active network fingerprint for switch detection and connection flushing.
+    pub(crate) fingerprint: ActiveNetworkFingerprint,
     /// Human-readable English diagnostic reason for logs and UI status details.
     pub(crate) reason: String,
+}
+
+/// Returns `true` only when transitioning between two *known* and *different* environments/SSIDs,
+/// preventing `Unknown -> TrustedWifi` from clearing a user's manual override at startup.
+pub(crate) fn should_reset_manual_override(
+    prev_env: SmartNetworkEnv,
+    prev_ssid: Option<&str>,
+    next_env: SmartNetworkEnv,
+    next_ssid: Option<&str>,
+) -> bool {
+    if prev_env == SmartNetworkEnv::Unknown || next_env == SmartNetworkEnv::Unknown {
+        return false;
+    }
+    prev_env != next_env || prev_ssid != next_ssid
+}
+
+/// Returns `true` when the underlying physical network substantively switched (e.g. Wi-Fi <-> 5G,
+/// different gateway, or different Wi-Fi SSID) so stale proxy connections should be flushed.
+pub(crate) fn is_substantive_network_switch(
+    prev: Option<&ActiveNetworkFingerprint>,
+    next: &ActiveNetworkFingerprint,
+) -> bool {
+    if next.transport == NetworkTransportKind::None {
+        return false;
+    }
+    let Some(prev) = prev else {
+        return false;
+    };
+    if prev.transport != next.transport {
+        return true;
+    }
+    if let (Some(pg), Some(ng)) = (prev.gateway.as_deref(), next.gateway.as_deref())
+        && pg != ng
+    {
+        return true;
+    }
+    if let (Some(ps), Some(ns)) = (prev.ssid.as_deref(), next.ssid.as_deref())
+        && ps != ns
+    {
+        return true;
+    }
+    false
 }
 
 /// Pure smart-toggle decision function respecting user manual overrides and LAN/external rules.
@@ -76,123 +138,73 @@ pub(crate) fn normalize_ssid(raw: Option<&str>) -> Option<String> {
     Some(unquoted.to_owned())
 }
 
-/// Parses Linux `/proc/net/route` content and extracts the first non-TUN default IPv4 gateway.
-pub(crate) fn parse_default_ipv4_gateway(proc_net_route: &str) -> Option<Ipv4Addr> {
-    for line in proc_net_route.lines().skip(1) {
-        let mut cols = line.split_whitespace();
-        let (Some(iface), Some(dest), Some(gw_hex), Some(flags_hex)) =
-            (cols.next(), cols.next(), cols.next(), cols.next())
-        else {
-            continue;
-        };
-        if iface.starts_with("sideveil-tun") || iface.starts_with("tun") || dest != "00000000" {
-            continue;
-        }
-        let (Ok(flags), Ok(raw)) = (
-            u32::from_str_radix(flags_hex, 16),
-            u32::from_str_radix(gw_hex, 16),
-        ) else {
-            continue;
-        };
-        if (flags & (RTF_UP | RTF_GATEWAY)) != (RTF_UP | RTF_GATEWAY) {
-            continue;
-        }
-        let [a, b, c, d] = raw.to_le_bytes();
-        let addr = Ipv4Addr::new(a, b, c, d);
-        if !addr.is_unspecified() && !addr.is_loopback() {
-            return Some(addr);
-        }
-    }
-    None
-}
-
-/// Reads the host default IPv4 gateway from `/proc/net/route` on a blocking worker thread.
-pub(crate) async fn read_default_ipv4_gateway() -> Option<Ipv4Addr> {
-    tokio::task::spawn_blocking(|| {
-        std::fs::read_to_string("/proc/net/route")
-            .ok()
-            .and_then(|raw| parse_default_ipv4_gateway(&raw))
-    })
-    .await
-    .ok()
-    .flatten()
-}
-
-/// Returns `true` when an HTTP `/version` JSON payload matches a Clash / Mihomo / Meta signature.
-pub(crate) fn is_clash_version_json(body: &str) -> bool {
-    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(body) else {
-        return false;
-    };
-    let Some(version) = map.get("version").and_then(Value::as_str) else {
-        return false;
-    };
-    if map.get("meta").and_then(Value::as_bool) == Some(true)
-        || map.get("premium").and_then(Value::as_bool) == Some(true)
-    {
-        return true;
-    }
-    let lower = version.to_ascii_lowercase();
-    lower.contains("clash") || lower.contains("mihomo") || lower.contains("meta")
-}
-
-/// Probes `http://<gateway>:<port>/version` with a strict `1200ms` timeout for an OpenClash API.
-pub(crate) async fn probe_openclash_gateway(gateway: IpAddr, port: u16) -> bool {
-    if port == 0 {
-        return false;
-    }
-    let Ok(client) = Client::builder()
-        .no_proxy()
-        .timeout(OPENCLASH_PROBE_TIMEOUT)
-        .build()
-    else {
-        return false;
-    };
-    let url = match gateway {
-        IpAddr::V4(v4) => format!("http://{v4}:{port}/version"),
-        IpAddr::V6(v6) => format!("http://[{v6}]:{port}/version"),
-    };
-    match client.get(&url).send().await {
-        Ok(resp) if resp.status().is_success() => {
-            resp.text().await.is_ok_and(|b| is_clash_version_json(&b))
-        }
-        _ => false,
-    }
-}
-
-/// Classifies the current network environment using Hub context and optional OpenClash probing.
+/// Classifies the current network environment using Hub context, optional OpenClash probing,
+/// and previous Wi-Fi state to avoid transient `ssid == None` false transitions.
 pub(crate) async fn detect_network_environment(
     cfg: &SmartToggleConfig,
     net_ctx: Option<&NetworkContextSnapshot>,
+    prev_ctx: Option<&PreviousSmartContext>,
 ) -> DetectedNetwork {
     let current_ssid = normalize_ssid(net_ctx.and_then(|c| c.ssid.as_deref()));
     let transport = net_ctx.map_or(NetworkTransportKind::None, |c| c.transport);
+    let mut gateway = normalize_gateway(net_ctx.and_then(|c| c.gateway.as_deref()));
+    if gateway.is_none()
+        && transport == NetworkTransportKind::Wifi
+        && current_ssid.is_none()
+        && prev_ctx.is_some()
+    {
+        gateway = read_default_ipv4_gateway().await.map(|ip| ip.to_string());
+    }
 
-    let make = |environment, ssid, reason: String| DetectedNetwork {
-        environment,
-        current_ssid: ssid,
-        reason,
-    };
+    let make =
+        |environment, ssid: Option<String>, gw: Option<String>, reason: String| DetectedNetwork {
+            environment,
+            current_ssid: ssid.clone(),
+            fingerprint: ActiveNetworkFingerprint {
+                transport,
+                gateway: gw,
+                ssid,
+            },
+            reason,
+        };
     match transport {
         NetworkTransportKind::Cellular => make(
             SmartNetworkEnv::External,
             None,
+            gateway,
             "Cellular network active".to_owned(),
         ),
         NetworkTransportKind::Wifi
         | NetworkTransportKind::Ethernet
         | NetworkTransportKind::Other => {
             if let Some(reason) = try_probe_openclash(cfg, net_ctx).await {
-                return make(SmartNetworkEnv::Openclash, current_ssid, reason);
+                return make(SmartNetworkEnv::Openclash, current_ssid, gateway, reason);
             }
             if let Some(ref ssid) = current_ssid
                 && cfg.trusted_ssids.iter().any(|trusted| trusted == ssid)
             {
                 let reason = format!("Trusted Wi-Fi matched ({ssid})");
-                return make(SmartNetworkEnv::TrustedWifi, current_ssid, reason);
+                return make(SmartNetworkEnv::TrustedWifi, current_ssid, gateway, reason);
+            }
+            if transport == NetworkTransportKind::Wifi
+                && current_ssid.is_none()
+                && let Some(prev) = prev_ctx
+                && prev.environment != SmartNetworkEnv::Unknown
+                && prev.fingerprint.transport == NetworkTransportKind::Wifi
+                && gateway.is_some()
+                && prev.fingerprint.gateway == gateway
+            {
+                return make(
+                    prev.environment,
+                    prev.fingerprint.ssid.clone(),
+                    gateway,
+                    "Wi-Fi SSID temporarily unavailable on unchanged gateway".to_owned(),
+                );
             }
             make(
                 SmartNetworkEnv::External,
                 current_ssid,
+                gateway,
                 "External Wi-Fi or untrusted network".to_owned(),
             )
         }
@@ -200,41 +212,22 @@ pub(crate) async fn detect_network_environment(
             if net_ctx.is_none()
                 && let Some(reason) = try_probe_openclash(cfg, None).await
             {
-                return make(SmartNetworkEnv::Openclash, None, reason);
+                return make(SmartNetworkEnv::Openclash, None, gateway, reason);
             }
             make(
                 SmartNetworkEnv::Unknown,
                 None,
+                gateway,
                 "Waiting for network context".to_owned(),
             )
         }
     }
 }
 
-async fn try_probe_openclash(
-    cfg: &SmartToggleConfig,
-    net_ctx: Option<&NetworkContextSnapshot>,
-) -> Option<String> {
-    if !cfg.probe_openclash {
+fn normalize_gateway(raw: Option<&str>) -> Option<String> {
+    let ip = raw?.trim().parse::<IpAddr>().ok()?;
+    if ip.is_unspecified() || ip.is_loopback() {
         return None;
     }
-    let gw = resolve_probe_gateway(net_ctx).await?;
-    if probe_openclash_gateway(gw, cfg.openclash_port).await {
-        return Some(format!(
-            "OpenClash detected on gateway port {}",
-            cfg.openclash_port
-        ));
-    }
-    None
-}
-
-async fn resolve_probe_gateway(net_ctx: Option<&NetworkContextSnapshot>) -> Option<IpAddr> {
-    if let Some(raw) = net_ctx.and_then(|c| c.gateway.as_deref())
-        && let Ok(ip) = raw.trim().parse::<IpAddr>()
-        && !ip.is_unspecified()
-        && !ip.is_loopback()
-    {
-        return Some(ip);
-    }
-    read_default_ipv4_gateway().await.map(IpAddr::V4)
+    Some(ip.to_string())
 }

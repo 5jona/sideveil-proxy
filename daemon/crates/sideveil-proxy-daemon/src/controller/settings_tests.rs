@@ -232,3 +232,53 @@ async fn network_context_changes_update_environment_and_respect_manual_override(
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn unknown_to_trusted_wifi_keeps_manual_override_and_transient_wifi_keeps_env() {
+    let dir = temp_data_dir();
+    let ctrl = Arc::new(ProxyController::new(dir.clone(), dir.join("no-mihomo")));
+
+    call_ok(
+        &ctrl,
+        methods::PROXY_UPDATE_SMART_TOGGLE,
+        Some(json!({
+            "enabled": true,
+            "trustedSsids": ["HomeWifi-5G"],
+            "probeOpenclash": false,
+            "autoDisableOnLan": true,
+            "autoEnableOutsideLan": true
+        })),
+    )
+    .await;
+
+    // User manually overrides while environment is still Unknown.
+    ctrl.inner.lock().await.manual_override = true;
+    ctrl.on_network_context_changed(NetworkContextSnapshot {
+        transport: NetworkTransportKind::Wifi,
+        ssid: Some("HomeWifi-5G".to_owned()),
+        gateway: Some("192.0.2.1".to_owned()),
+        ..NetworkContextSnapshot::default()
+    })
+    .await;
+    assert!(
+        ctrl.inner.lock().await.manual_override,
+        "Unknown -> TrustedWifi must NOT clear manual_override"
+    );
+
+    // Transient Wi-Fi snapshot with ssid=None on same gateway keeps TrustedWifi and manual_override.
+    ctrl.on_network_context_changed(NetworkContextSnapshot {
+        transport: NetworkTransportKind::Wifi,
+        ssid: None,
+        gateway: Some("192.0.2.1".to_owned()),
+        ..NetworkContextSnapshot::default()
+    })
+    .await;
+    let s: ProxySettingsResponse =
+        serde_json::from_value(call_ok(&ctrl, methods::PROXY_GET_SETTINGS, None).await)
+            .expect("decode transient settings");
+    assert_eq!(s.smart_state.environment, SmartNetworkEnv::TrustedWifi);
+    assert_eq!(s.smart_state.current_ssid.as_deref(), Some("HomeWifi-5G"));
+    assert!(ctrl.inner.lock().await.manual_override);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

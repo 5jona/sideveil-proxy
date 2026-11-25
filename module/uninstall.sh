@@ -93,9 +93,13 @@ cleanup_chain() {
 cleanup_ip_rules() {
     family="$1"
     for spec in \
+        "fwmark 0x00400000/0x0ff00000 lookup 2024 pref 9000" \
+        "fwmark 0x00400000/0x0ff00000 lookup 2024 pref 15000" \
+        "fwmark 0x00400000/0x0ff00000 lookup 2024" \
         "fwmark 0x00400000/0xfff00000 lookup 2024 pref 9000" \
         "fwmark 0x00400000/0xfff00000 lookup 2024 pref 15000" \
         "fwmark 0x00400000/0xfff00000 lookup 2024" \
+        "oif sideveil-tun0 lookup 2022" \
         "fwmark 0x2024/0x2024 lookup 2024" \
         "lookup 2024"; do
         count=0

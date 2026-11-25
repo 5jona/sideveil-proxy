@@ -1,7 +1,7 @@
 /**
- * Top status bar card displaying active subscription, core readiness badge, master power switch,
- * traffic mode selector, live throughput/connections strip with 1-tap connection flush,
- * optional foreground-app split-tunneling chip, and fallback/error banners.
+ * Top status bar card displaying active subscription, derived run state badge, master switch,
+ * traffic mode selector, live throughput/connections strip, TUN-gated foreground app split-tunnel
+ * chip, and consolidated fallback/crash/smart-pause/subscription banners.
  */
 
 import {
@@ -14,14 +14,31 @@ import {
   StatusBanner,
   Switch,
 } from '@gojona/ui';
-import { ArrowDown, ArrowUp, Layers, Shield, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
+import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
+  Layers,
+  RotateCw,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import { isPackageRouted } from '../appRoutingHelpers.ts';
 import { formatSpeed } from '../formatters.ts';
+import {
+  buildStatusAlertBanner,
+  describeRunState,
+  isEffectiveTunMode,
+  type SubscriptionHealthAlert,
+} from '../statusHelpers.ts';
 import type {
   AppRoutingConfig,
   ProxyMode,
   ProxyStatusResponse,
   ProxyTrafficResponse,
+  SmartToggleRuntimeState,
 } from '../types.ts';
 
 const PROXY_MODE_OPTIONS: readonly SegmentedControlOption<ProxyMode>[] = [
@@ -33,7 +50,9 @@ const PROXY_MODE_OPTIONS: readonly SegmentedControlOption<ProxyMode>[] = [
 /** Props for {@link StatusBarCard}. */
 export interface StatusBarCardProps {
   status: ProxyStatusResponse;
+  smartState?: SmartToggleRuntimeState | null;
   activeSubscriptionName: string | null;
+  subscriptionAlert?: SubscriptionHealthAlert | null;
   hasSubscription?: boolean;
   busy?: boolean;
   traffic?: ProxyTrafficResponse | null;
@@ -43,16 +62,21 @@ export interface StatusBarCardProps {
   savingAppRouting?: boolean;
   onToggleEnabled: (enabled: boolean) => void;
   onChangeProxyMode: (mode: ProxyMode) => void;
+  onRetryTun?: () => void;
+  onOpenDiagnostics?: () => void;
+  onGoToSubscriptions?: () => void;
   onCloseConnections?: () => Promise<void> | void;
   onToggleAppPackage?: (packageName: string) => Promise<void> | void;
 }
 
 /**
- * Renders the primary proxy control summary card at the top of the drawer.
+ * Renders the primary proxy control summary card at the top of the 344dp drawer.
  */
 export function StatusBarCard({
   status,
+  smartState = null,
   activeSubscriptionName,
+  subscriptionAlert = null,
   hasSubscription,
   busy = false,
   traffic = null,
@@ -62,17 +86,17 @@ export function StatusBarCard({
   savingAppRouting = false,
   onToggleEnabled,
   onChangeProxyMode,
+  onRetryTun,
+  onOpenDiagnostics,
+  onGoToSubscriptions,
   onCloseConnections,
   onToggleAppPackage,
 }: StatusBarCardProps) {
   const effectiveHasSubscription = hasSubscription ?? status.activeSubscriptionId != null;
-  const statusBadge = !status.coreAvailable
-    ? { label: '内核未就绪', variant: 'warning' as const, pulse: false }
-    : status.running
-      ? { label: '运行中', variant: 'success' as const, pulse: true }
-      : { label: '已停止', variant: 'neutral' as const, pulse: false };
-
-  const routingLabel = status.routingMode === 'tun' ? 'TUN 透明' : '本地端口';
+  const presentation = describeRunState(status, smartState);
+  const alertBanner = buildStatusAlertBanner(status, smartState);
+  const showForegroundRouting =
+    Boolean(foregroundPackage && onToggleAppPackage) && isEffectiveTunMode(status);
   const fgRouted =
     foregroundPackage && appRouting ? isPackageRouted(appRouting, foregroundPackage) : true;
 
@@ -85,7 +109,9 @@ export function StatusBarCard({
               className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[var(--accent-soft)] text-[var(--accent)]"
               aria-hidden="true"
             >
-              {!status.coreAvailable ? (
+              {!status.coreAvailable ||
+              presentation.runState === 'fallback' ||
+              presentation.runState === 'crashed' ? (
                 <ShieldAlert className="size-4" />
               ) : status.running ? (
                 <ShieldCheck className="size-4" />
@@ -98,12 +124,12 @@ export function StatusBarCard({
                 <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
                   {activeSubscriptionName ?? '未激活订阅'}
                 </span>
-                <Badge variant={statusBadge.variant} dot pulse={statusBadge.pulse}>
-                  {statusBadge.label}
+                <Badge variant={presentation.badgeVariant} dot pulse={presentation.pulse}>
+                  {presentation.badgeLabel}
                 </Badge>
               </div>
               <p className="mt-0.5 truncate text-[11px] text-[var(--text-secondary)]">
-                {routingLabel} · 127.0.0.1:{status.mixedPort}
+                {presentation.routingSubtitle}
               </p>
             </div>
           </div>
@@ -155,7 +181,7 @@ export function StatusBarCard({
           </div>
         ) : null}
 
-        {foregroundPackage && onToggleAppPackage ? (
+        {showForegroundRouting && foregroundPackage && onToggleAppPackage ? (
           <div className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-1.5">
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               <Layers className="size-3 shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
@@ -180,16 +206,56 @@ export function StatusBarCard({
         ) : null}
       </Card>
 
-      {status.fallbackActive ? (
+      {alertBanner ? (
         <StatusBanner
-          tone="warning"
-          title="已自动降级至本地端口模式"
-          description="TUN 路由接管异常触发防断网回滚，当前仅保留本地混合端口代理。"
+          tone={alertBanner.tone}
+          title={alertBanner.title}
+          description={alertBanner.description}
+          action={
+            alertBanner.canRetryTun && onRetryTun ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                aria-label="重新尝试启用 TUN 透明接管"
+                onClick={onRetryTun}
+              >
+                <RotateCw className="size-3" />
+                <span>重试 TUN</span>
+              </Button>
+            ) : alertBanner.canOpenDiagnostics && onOpenDiagnostics ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label="打开连通性诊断页面"
+                onClick={onOpenDiagnostics}
+              >
+                <Activity className="size-3" />
+                <span>查看诊断</span>
+              </Button>
+            ) : undefined
+          }
         />
       ) : null}
 
-      {status.lastError ? (
-        <StatusBanner tone="danger" title="内核或配置异常" description={status.lastError} />
+      {subscriptionAlert ? (
+        <StatusBanner
+          tone={subscriptionAlert.tone}
+          title={subscriptionAlert.kind === 'expired' ? '当前订阅已到期' : '当前订阅流量耗尽'}
+          description={subscriptionAlert.message}
+          action={
+            onGoToSubscriptions ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label="前往订阅管理页更新配置"
+                onClick={onGoToSubscriptions}
+              >
+                <span>管理订阅</span>
+              </Button>
+            ) : undefined
+          }
+        />
       ) : null}
     </div>
   );

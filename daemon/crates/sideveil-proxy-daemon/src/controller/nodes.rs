@@ -154,7 +154,15 @@ impl ProxyController {
         self.persist_state(s).await?;
         if was_running {
             self.stop_core_locked(&life).await;
-            self.start_core_locked(&life).await?;
+            if let Err(err) = self.start_core_locked(&life).await {
+                let msg = err.to_string();
+                self.inner.lock().await.last_error = Some(msg);
+                let status = self.get_status().await;
+                drop(life);
+                self.emit_status(&status);
+                self.emit_current_groups().await;
+                return Err(err);
+            }
         }
         let status = self.get_status().await;
         drop(life);
@@ -304,6 +312,7 @@ impl ProxyController {
         let api = self.inner.lock().await.api.clone();
         let client = api.ok_or(ControllerError::CoreNotRunning)?;
         let delays = client.test_group_delay(&p.group, url, timeout_ms).await?;
+        self.emit_current_groups().await;
         Ok(to_value(&TestGroupDelayResponse {
             group: p.group,
             delays,

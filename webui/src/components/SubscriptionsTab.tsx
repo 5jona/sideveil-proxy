@@ -2,8 +2,10 @@
  * Subscriptions management tab composing the import sheet, profile cards, and auto-update schedule.
  */
 
-import { Badge, Card, EmptyState, SegmentedControl, type SegmentedControlOption } from '@gojona/ui';
+import { Badge, Card, EmptyState, SegmentedControl } from '@gojona/ui';
 import { Rss } from 'lucide-react';
+import { useMemo } from 'react';
+import { buildAutoUpdateOptions } from '../subscriptionHelpers.ts';
 import type {
   SubscriptionImportParams,
   SubscriptionSummary,
@@ -12,14 +14,6 @@ import type {
 import { SubscriptionCard } from './SubscriptionCard.tsx';
 import { SubscriptionImportCard } from './SubscriptionImportCard.tsx';
 
-/** Compact 4-segment auto-update interval options sized for the 344dp drawer width. */
-const AUTO_UPDATE_OPTIONS: readonly SegmentedControlOption<string>[] = [
-  { value: '0', label: '关闭' },
-  { value: '12', label: '12h' },
-  { value: '24', label: '24h' },
-  { value: '72', label: '72h' },
-];
-
 /** Props for {@link SubscriptionsTab}. */
 export interface SubscriptionsTabProps {
   subscriptions: SubscriptionSummary[];
@@ -27,6 +21,8 @@ export interface SubscriptionsTabProps {
   autoUpdateHours: number;
   refreshingId: string | null;
   updatingId?: string | null;
+  selectingId?: string | null;
+  deletingId?: string | null;
   importing: boolean;
   openImportSignal?: number;
   onImportSubscription: (params: SubscriptionImportParams) => Promise<void> | void;
@@ -47,6 +43,8 @@ export function SubscriptionsTab({
   autoUpdateHours,
   refreshingId,
   updatingId = null,
+  selectingId = null,
+  deletingId = null,
   importing,
   openImportSignal,
   onImportSubscription,
@@ -56,6 +54,13 @@ export function SubscriptionsTab({
   onDeleteSubscription,
   onChangeAutoUpdate,
 }: SubscriptionsTabProps) {
+  const autoUpdateOptions = useMemo(
+    () => buildAutoUpdateOptions(autoUpdateHours),
+    [autoUpdateHours],
+  );
+  const normalizedHours =
+    Number.isFinite(autoUpdateHours) && autoUpdateHours > 0 ? Math.round(autoUpdateHours) : 0;
+
   return (
     <div className="flex flex-col gap-2.5">
       <SubscriptionImportCard
@@ -79,6 +84,8 @@ export function SubscriptionsTab({
               isActive={sub.id === activeId}
               isRefreshing={refreshingId === sub.id}
               isUpdating={updatingId === sub.id}
+              isSelecting={selectingId === sub.id}
+              isDeleting={deletingId === sub.id}
               onSelectSubscription={onSelectSubscription}
               onRefreshSubscription={onRefreshSubscription}
               onUpdateSubscription={onUpdateSubscription}
@@ -91,13 +98,13 @@ export function SubscriptionsTab({
       <Card className="flex flex-col gap-2 p-3">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[var(--text-primary)]">定时自动更新</span>
-          <Badge variant={autoUpdateHours > 0 ? 'accent' : 'neutral'}>
-            {autoUpdateHours > 0 ? `每 ${autoUpdateHours} 小时` : '已关闭'}
+          <Badge variant={normalizedHours > 0 ? 'accent' : 'neutral'}>
+            {normalizedHours > 0 ? `每 ${normalizedHours} 小时` : '已关闭'}
           </Badge>
         </div>
         <SegmentedControl
-          options={AUTO_UPDATE_OPTIONS}
-          value={String(autoUpdateHours)}
+          options={autoUpdateOptions}
+          value={String(normalizedHours)}
           onValueChange={(val) => onChangeAutoUpdate(Number(val))}
           size="sm"
           fullWidth

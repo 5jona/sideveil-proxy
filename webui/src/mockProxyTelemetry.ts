@@ -131,6 +131,7 @@ export function buildMockDiagnostics(
   running: boolean,
   routingMode: RoutingMode,
   ipv6Enabled: boolean,
+  mixedPort = 7890,
 ): DiagnosticsResponse {
   return {
     checkedAtMs: Date.now(),
@@ -159,24 +160,32 @@ export function buildMockDiagnostics(
         id: 'dns_hijack',
         status: running ? 'ok' : 'warn',
         summary: running
-          ? 'Fake-IP DNS hijack resolved cleanly'
+          ? 'DNS resolved via Fake-IP (198.18.0.14)'
           : 'Proxy core stopped; DNS hijack inactive',
-        ...(running ? { latencyMs: 14 } : {}),
+        ...(running ? { detail: 'www.gstatic.com -> 198.18.0.14', latencyMs: 14 } : {}),
       },
       {
         id: 'google_204',
         status: running ? 'ok' : 'fail',
-        summary: running ? 'HTTP 204 reachable via proxy' : 'Proxy core is not running',
+        summary: running ? 'HTTP 204 via proxy' : 'Proxy core is not running',
         ...(running ? { latencyMs: 118 } : {}),
       },
       {
         id: 'fcm_5228',
         status: running ? 'ok' : 'warn',
         summary: running
-          ? 'FCM push port 5228 reachable via proxy'
+          ? 'FCM push channel (mtalk.google.com:5228) reachable via proxy'
           : 'Proxy core stopped; skipped FCM probe',
         ...(running ? { latencyMs: 132 } : {}),
       },
     ],
+    ...(running
+      ? {
+          coreLogTail: [
+            `time="2026-01-01T00:00:01Z" level=info msg="Mixed(http+socks) proxy listening at: 127.0.0.1:${mixedPort}"`,
+            'time="2026-01-01T00:00:02Z" level=info msg="DNS server listening at: 127.0.0.1:1053"',
+          ],
+        }
+      : {}),
   };
 }

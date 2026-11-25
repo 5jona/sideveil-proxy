@@ -1,6 +1,6 @@
 /**
  * Expandable subscription import card supporting remote URLs, raw Clash YAML,
- * Base64 node lists (`ss/vmess/vless/trojan/hy2`), and one-tap clipboard paste.
+ * Base64 node lists (`ss/vmess/vless/trojan/hy2`), and smart clipboard auto-detection.
  */
 
 import { useClipboard } from '@gojona/sideveil-sdk';
@@ -15,6 +15,7 @@ import {
 import { ChevronDown, ChevronUp, ClipboardPaste, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatProxyError } from '../errors.ts';
+import { detectClipboardImportKind } from '../subscriptionHelpers.ts';
 import type { SubscriptionImportParams } from '../types.ts';
 
 type ImportMode = 'url' | 'yaml';
@@ -74,12 +75,20 @@ export function SubscriptionImportCard({
         pushToast('剪贴板为空或无法读取', 'warning');
         return;
       }
-      if (importMode === 'url') {
-        setUrl(cleaned);
-      } else {
+      const detected = detectClipboardImportKind(cleaned);
+      if (detected.mode === 'yaml') {
+        setImportMode('yaml');
         setRawYaml(cleaned);
+        if (!name.trim()) setName('粘贴订阅');
+        pushToast('已自动识别为节点配置并粘贴', 'info');
+      } else {
+        setImportMode('url');
+        setUrl(cleaned);
+        if (!name.trim() && detected.suggestedName) {
+          setName(detected.suggestedName);
+        }
+        pushToast('已从剪贴板粘贴订阅链接', 'info');
       }
-      pushToast('已从剪贴板粘贴内容', 'info');
     } catch {
       pushToast('读取剪贴板失败，请手动粘贴', 'warning');
     } finally {
@@ -117,6 +126,8 @@ export function SubscriptionImportCard({
         <Button
           size="sm"
           variant={panelOpen ? 'secondary' : 'pill'}
+          aria-expanded={panelOpen}
+          aria-label={panelOpen ? '收起导入订阅面板' : '展开新增订阅面板'}
           onClick={() => setPanelOpen((prev) => !prev)}
         >
           {panelOpen ? <ChevronUp className="size-3.5" /> : <Plus className="size-3.5" />}
@@ -201,6 +212,7 @@ export function SubscriptionImportCard({
             size="sm"
             variant="primary"
             disabled={!canImport || importing}
+            aria-label="导入并启用该订阅"
             onClick={() => void handleImportSubmit()}
           >
             <ChevronDown className="size-3.5" />

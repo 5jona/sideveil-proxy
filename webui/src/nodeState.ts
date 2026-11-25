@@ -1,12 +1,25 @@
 /**
- * Pure immutable state transitions and delay sorting helpers for strategy groups and proxy nodes.
+ * Pure immutable state transitions, multi-level strategy chain resolution, and delay sorting
+ * helpers for ClashMeta (Mihomo) strategy groups and proxy nodes.
  */
 
-import { formatProtocolBadge, isLeafProxyProtocol } from './protocolBadges.ts';
+import {
+  formatProtocolBadge,
+  isBuiltinActionProtocol,
+  isLeafProxyProtocol,
+  isStrategyGroupProtocol,
+} from './protocolBadges.ts';
 import type { ProxyGroupView, ProxyNodeView } from './types.ts';
 
 export { formatProxyError } from './errors.ts';
-export { formatProtocolBadge, isLeafProxyProtocol } from './protocolBadges.ts';
+export {
+  formatProtocolBadge,
+  isBuiltinActionProtocol,
+  isLeafProxyProtocol,
+  isStrategyGroupProtocol,
+} from './protocolBadges.ts';
+
+const MAX_CHAIN_DEPTH = 8;
 
 /**
  * Immutably updates the selected node of a single proxy group while preserving object references
@@ -57,23 +70,85 @@ export function patchNodeDelay(
   return groupsChanged ? nextGroups : groups;
 }
 
+function syncSubgroupNodeStates(
+  groups: ProxyGroupView[],
+  testedGroupName?: string,
+): ProxyGroupView[] {
+  if (!testedGroupName) return groups;
+  const groupByName = new Map(groups.map((g) => [g.name, g]));
+
+  const resolveGroupHealth = (
+    name: string,
+    visited = new Set<string>(),
+  ): { delayMs: number | undefined; alive: boolean } | null => {
+    if (visited.has(name) || visited.size >= MAX_CHAIN_DEPTH) return null;
+    const targetGroup = groupByName.get(name);
+    if (!targetGroup) return null;
+    visited.add(name);
+
+    const selectedEntry = targetGroup.nodes.find((n) => n.name === targetGroup.selected);
+    if (selectedEntry && groupByName.has(selectedEntry.name)) {
+      return resolveGroupHealth(selectedEntry.name, visited);
+    }
+    if (selectedEntry && isLeafProxyProtocol(selectedEntry.protocol)) {
+      return { delayMs: selectedEntry.delayMs, alive: selectedEntry.alive };
+    }
+    const anyAliveLeaf = targetGroup.nodes.find(
+      (n) => isLeafProxyProtocol(n.protocol) && n.alive && n.delayMs != null && n.delayMs > 0,
+    );
+    if (anyAliveLeaf) {
+      return { delayMs: anyAliveLeaf.delayMs, alive: true };
+    }
+    const hasLeaf = targetGroup.nodes.some((n) => isLeafProxyProtocol(n.protocol));
+    return hasLeaf ? { delayMs: undefined, alive: false } : null;
+  };
+
+  let changed = false;
+  const synced = groups.map((group) => {
+    let rowChanged = false;
+    const nextNodes = group.nodes.map((node) => {
+      if (!isStrategyGroupProtocol(node.protocol)) return node;
+      const health = resolveGroupHealth(node.name);
+      if (!health) return node;
+      if (node.delayMs === health.delayMs && node.alive === health.alive) {
+        return node;
+      }
+      rowChanged = true;
+      return health.delayMs === undefined
+        ? { name: node.name, protocol: node.protocol, alive: health.alive }
+        : { ...node, delayMs: health.delayMs, alive: health.alive };
+    });
+    if (!rowChanged) return group;
+    changed = true;
+    return { ...group, nodes: nextNodes };
+  });
+  return changed ? synced : groups;
+}
+
 /**
  * Immutably merges a group latency test result map into all matching nodes across groups.
- * When `testedGroupName` is provided, leaf nodes inside that group omitted by Mihomo's
- * `/group/{name}/delay` response are marked timed out (`delayMs: undefined, alive: false`).
+ * When `testedGroupName` is provided, leaf nodes omitted by Mihomo's `/group/{name}/delay`
+ * response (including full-group `{}` timeout) are marked timed out and nested sub-group
+ * delay badges are synchronized with their child nodes.
  */
 export function patchGroupDelays(
   groups: ProxyGroupView[],
   delays: Record<string, number | null>,
   testedGroupName?: string,
 ): ProxyGroupView[] {
-  const timedOutLeafNames = new Set<string>();
+  const timedOutNames = new Set<string>();
+  const allEmpty = Object.keys(delays).length === 0;
   if (testedGroupName) {
     const testedGroup = groups.find((g) => g.name === testedGroupName);
     if (testedGroup) {
       for (const node of testedGroup.nodes) {
-        if (!Object.hasOwn(delays, node.name) && isLeafProxyProtocol(node.protocol)) {
-          timedOutLeafNames.add(node.name);
+        if (!Object.hasOwn(delays, node.name)) {
+          if (
+            isLeafProxyProtocol(node.protocol) ||
+            (allEmpty && isStrategyGroupProtocol(node.protocol))
+          ) {
+            timedOutNames.add(node.name);
+          }
         }
       }
     }
@@ -98,7 +173,7 @@ export function patchGroupDelays(
           ? { name: node.name, protocol: node.protocol, alive }
           : { ...node, delayMs: validDelay, alive };
       }
-      if (timedOutLeafNames.has(node.name) && (node.delayMs != null || node.alive)) {
+      if (timedOutNames.has(node.name) && (node.delayMs != null || node.alive)) {
         nodesChanged = true;
         return { name: node.name, protocol: node.protocol, alive: false };
       }
@@ -108,10 +183,42 @@ export function patchGroupDelays(
     groupsChanged = true;
     return { ...group, nodes: nextNodes };
   });
-  return groupsChanged ? nextGroups : groups;
+
+  const base = groupsChanged ? nextGroups : groups;
+  return syncSubgroupNodeStates(base, testedGroupName);
+}
+
+/**
+ * Resolves the multi-level selection chain starting at `groupName` (with cycle protection),
+ * e.g. `['自动选择', '香港 BGP-02']` when `节点选择` points to `自动选择`.
+ */
+export function resolveEffectiveChain(
+  groups: readonly ProxyGroupView[],
+  groupName: string,
+): string[] {
+  const byName = new Map(groups.map((g) => [g.name, g]));
+  const startGroup = byName.get(groupName);
+  if (!startGroup?.selected) return [];
+
+  const chain: string[] = [];
+  const visited = new Set<string>([groupName]);
+  let current = startGroup.selected;
+
+  while (current && chain.length < MAX_CHAIN_DEPTH) {
+    chain.push(current);
+    if (visited.has(current)) break;
+    visited.add(current);
+    const nextGroup = byName.get(current);
+    if (!nextGroup?.selected) break;
+    current = nextGroup.selected;
+  }
+  return chain;
 }
 
 function sortableDelayValue(node: ProxyNodeView): number {
+  if (isBuiltinActionProtocol(node.protocol)) {
+    return Number.POSITIVE_INFINITY - 1;
+  }
   if (!node.alive || node.delayMs == null || !Number.isFinite(node.delayMs) || node.delayMs <= 0) {
     return Number.POSITIVE_INFINITY;
   }
@@ -120,8 +227,12 @@ function sortableDelayValue(node: ProxyNodeView): number {
 
 /**
  * Returns `true` when a live node has timed out or is marked unreachable.
+ * Built-in rule actions (`DIRECT`, `REJECT`, `PASS`) are never treated as timed-out servers.
  */
 export function isNodeUnavailable(node: ProxyNodeView): boolean {
+  if (isBuiltinActionProtocol(node.protocol)) {
+    return false;
+  }
   return !node.alive || (node.delayMs != null && node.delayMs <= 0);
 }
 

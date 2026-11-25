@@ -2,6 +2,7 @@
  * Activity & diagnostics tab combining 1-tap connectivity diagnostics and live active connections.
  */
 
+import type { DiagnosticQuickAction, DiagnosticsContext } from '../diagnosticsHelpers.ts';
 import type { DiagnosticsResponse, ListConnectionsResponse } from '../types.ts';
 import { ConnectionsCard } from './ConnectionsCard.tsx';
 import { DiagnosticsCard } from './DiagnosticsCard.tsx';
@@ -11,11 +12,13 @@ export interface ActivityTabProps {
   running: boolean;
   diagnostics: DiagnosticsResponse | null;
   runningDiagnostics: boolean;
+  diagnosticsContext: DiagnosticsContext;
   connections: ListConnectionsResponse | null;
   connectionsLoading: boolean;
   connectionSearch: string;
   closingConnections: boolean;
   onRunDiagnostics: () => Promise<void> | void;
+  onDiagnosticAction?: (action: DiagnosticQuickAction) => void;
   onChangeConnectionSearch: (value: string) => void;
   onRefreshConnections: () => void;
   onCloseConnections: () => Promise<void> | void;
@@ -28,11 +31,13 @@ export function ActivityTab({
   running,
   diagnostics,
   runningDiagnostics,
+  diagnosticsContext,
   connections,
   connectionsLoading,
   connectionSearch,
   closingConnections,
   onRunDiagnostics,
+  onDiagnosticAction,
   onChangeConnectionSearch,
   onRefreshConnections,
   onCloseConnections,
@@ -42,7 +47,9 @@ export function ActivityTab({
       <DiagnosticsCard
         diagnostics={diagnostics}
         runningDiagnostics={runningDiagnostics}
+        context={diagnosticsContext}
         onRunDiagnostics={onRunDiagnostics}
+        onQuickAction={onDiagnosticAction}
       />
       <ConnectionsCard
         running={running}

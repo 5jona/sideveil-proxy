@@ -1,5 +1,5 @@
 /**
- * ClashMeta (Mihomo) protocol badge formatters and leaf-node classification helpers.
+ * ClashMeta (Mihomo) protocol badge formatters and node-kind classification helpers.
  */
 
 const PROTOCOL_BADGE_MAP: Readonly<Record<string, string>> = {
@@ -34,18 +34,23 @@ const PROTOCOL_BADGE_MAP: Readonly<Record<string, string>> = {
   ssh: 'SSH',
 };
 
-const NON_LEAF_PROTOCOLS = new Set([
+const STRATEGY_GROUP_PROTOCOLS = new Set([
   'selector',
   'select',
   'urltest',
   'fallback',
   'loadbalance',
   'relay',
-  'direct',
-  'reject',
-  'rejectdrop',
-  'pass',
 ]);
+
+const BUILTIN_ACTION_PROTOCOLS = new Set(['direct', 'reject', 'rejectdrop', 'pass']);
+
+function normalizeProtocolKey(protocol: string): string {
+  return protocol
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '');
+}
 
 /**
  * Formats a Mihomo/ClashMeta protocol or strategy group type name into a compact UI badge label.
@@ -53,8 +58,23 @@ const NON_LEAF_PROTOCOLS = new Set([
 export function formatProtocolBadge(protocol: string): string {
   const trimmed = protocol.trim();
   if (!trimmed) return '未知';
-  const key = trimmed.toLowerCase().replace(/[\s_-]+/g, '');
+  const key = normalizeProtocolKey(trimmed);
   return PROTOCOL_BADGE_MAP[key] ?? trimmed;
+}
+
+/**
+ * Returns `true` when `protocol` is a built-in rule action (`DIRECT`, `REJECT`, `REJECT-DROP`, `PASS`)
+ * that does not represent a testable proxy server.
+ */
+export function isBuiltinActionProtocol(protocol: string): boolean {
+  return BUILTIN_ACTION_PROTOCOLS.has(normalizeProtocolKey(protocol));
+}
+
+/**
+ * Returns `true` when `protocol` represents a nested strategy group (`Selector`, `URLTest`, `Fallback`, etc.).
+ */
+export function isStrategyGroupProtocol(protocol: string): boolean {
+  return STRATEGY_GROUP_PROTOCOLS.has(normalizeProtocolKey(protocol));
 }
 
 /**
@@ -62,9 +82,6 @@ export function formatProtocolBadge(protocol: string): string {
  * a strategy group or built-in rule action (`DIRECT`, `REJECT`, `PASS`, `Relay`, etc.).
  */
 export function isLeafProxyProtocol(protocol: string): boolean {
-  const key = protocol
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_-]+/g, '');
-  return key.length > 0 && !NON_LEAF_PROTOCOLS.has(key);
+  const key = normalizeProtocolKey(protocol);
+  return key.length > 0 && !STRATEGY_GROUP_PROTOCOLS.has(key) && !BUILTIN_ACTION_PROTOCOLS.has(key);
 }
