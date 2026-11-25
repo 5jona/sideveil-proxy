@@ -1,5 +1,5 @@
 /**
- * Strategy group state and in-place node selection / latency-probe action hooks.
+ * Strategy group state, persistent group preferences, and optimistic node selection hooks.
  */
 
 import { type RefObject, useCallback, useMemo, useRef, useState } from 'react';
@@ -11,7 +11,7 @@ import {
   resolveSelectedGroup,
   saveGroupPrefs,
 } from './groupPrefs.ts';
-import { patchGroupDelays, patchNodeDelay, patchSelectedNode } from './nodeState.ts';
+import { patchSelectedNode, resolveEffectiveChain } from './nodeState.ts';
 import type {
   NodesListResponse,
   ProxyGroupView,
@@ -23,31 +23,36 @@ import type {
   TestGroupDelayParams,
   TestGroupDelayResponse,
 } from './types.ts';
+import { useProxyDelayProbes } from './useProxyDelayProbes.ts';
 
 /** Dependencies injected into {@link useProxyNodeActions}. */
 export interface NodeActionDeps {
+  mountedRef: RefObject<boolean>;
   statusRef: RefObject<ProxyStatusResponse>;
   triggerHaptic: (kind: 'click' | 'tick' | 'heavy') => Promise<void> | void;
   pushToast: (message: string, tone?: 'info' | 'success' | 'warning' | 'danger') => void;
+  listNodes: () => Promise<NodesListResponse>;
   selectNode: (params: SelectNodeParams) => Promise<SelectNodeResponse>;
   testDelay: (params: TestDelayParams) => Promise<TestDelayResponse>;
   testGroupDelay: (params: TestGroupDelayParams) => Promise<TestGroupDelayResponse>;
 }
 
 /**
- * Manages strategy group state, concurrent single-node delay test tracking (`Set<string>`),
- * and race-guarded optimistic node selection without full-list refetch thrashing.
+ * Manages strategy group state, effective multi-level selection chains,
+ * race-guarded node selection, and latency probing.
  */
 export function useProxyNodeActions({
+  mountedRef,
   statusRef,
   triggerHaptic,
   pushToast,
+  listNodes,
   selectNode,
   testDelay,
   testGroupDelay,
 }: NodeActionDeps) {
   const [groups, setGroups] = useState<ProxyGroupView[]>([]);
-  const [nodesLive, setNodesLive] = useState(false);
+  const [nodesLive, setNodesLiveState] = useState(false);
   const prefsRef = useRef<ProxyGroupPrefs | null>(null);
   if (prefsRef.current === null) {
     prefsRef.current = loadGroupPrefs();
@@ -56,29 +61,66 @@ export function useProxyNodeActions({
   const [sortByDelay, setSortByDelay] = useState<boolean>(
     () => prefsRef.current?.sortByDelay ?? false,
   );
-  const [testingNodes, setTestingNodes] = useState<ReadonlySet<string>>(() => new Set());
-  const [testingGroup, setTestingGroup] = useState<string | null>(null);
 
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
-  const testingNodesRef = useRef<Set<string>>(new Set());
+  const nodesLiveRef = useRef(nodesLive);
+  nodesLiveRef.current = nodesLive;
+  const lastSubIdRef = useRef<string | undefined>(undefined);
   const selectSeqByGroupRef = useRef<Map<string, number>>(new Map());
+  const resetProbesRef = useRef<() => void>(() => {});
 
-  const testingNode = useMemo(() => testingNodes.values().next().value ?? null, [testingNodes]);
+  const activeGroup = useMemo(() => {
+    if (groups.length === 0) return null;
+    return groups.find((item) => item.name === selectedGroupName) ?? groups[0] ?? null;
+  }, [groups, selectedGroupName]);
+
+  const effectiveChain = useMemo(
+    () => (activeGroup ? resolveEffectiveChain(groups, activeGroup.name) : []),
+    [activeGroup, groups],
+  );
+
+  const setNodesLive = useCallback((live: boolean) => {
+    nodesLiveRef.current = live;
+    setNodesLiveState(live);
+    if (!live) {
+      resetProbesRef.current();
+    }
+  }, []);
 
   const applyNodesList = useCallback(
     (res: NodesListResponse | null | undefined, subscriptionId?: string | null) => {
       if (!res || !Array.isArray(res.groups)) return;
       const effectiveSubId =
-        subscriptionId !== undefined ? subscriptionId : statusRef.current.activeSubscriptionId;
+        subscriptionId !== undefined
+          ? (subscriptionId ?? undefined)
+          : statusRef.current.activeSubscriptionId;
+      if (lastSubIdRef.current !== effectiveSubId || !res.live) {
+        lastSubIdRef.current = effectiveSubId;
+        resetProbesRef.current();
+      }
       const prefs = prefsRef.current ?? loadGroupPrefs();
       prefsRef.current = prefs;
+      nodesLiveRef.current = res.live;
       setGroups(res.groups);
-      setNodesLive(res.live);
+      setNodesLiveState(res.live);
       setSelectedGroupName((prev) => resolveSelectedGroup(res.groups, prev, prefs, effectiveSubId));
     },
     [statusRef],
   );
+
+  const probes = useProxyDelayProbes({
+    mountedRef,
+    statusRef,
+    setGroups,
+    applyNodesList,
+    triggerHaptic,
+    pushToast,
+    listNodes,
+    testDelay,
+    testGroupDelay,
+  });
+  resetProbesRef.current = probes.resetInFlightProbes;
 
   const handleSelectGroup = useCallback(
     (name: string) => {
@@ -123,7 +165,7 @@ export function useProxyNodeActions({
       void triggerHaptic('tick');
       setGroups((prev) => patchSelectedNode(prev, group, node));
       void selectNode({ group, node }).catch((err) => {
-        if (selectSeqByGroupRef.current.get(group) !== seq) {
+        if (!mountedRef.current || selectSeqByGroupRef.current.get(group) !== seq) {
           return;
         }
         setGroups((prev) => {
@@ -134,89 +176,23 @@ export function useProxyNodeActions({
         pushToast(formatProxyError(err), 'danger');
       });
     },
-    [pushToast, selectNode, triggerHaptic],
-  );
-
-  const handleTestNodeDelay = useCallback(
-    (node: string) => {
-      if (!statusRef.current.running) {
-        pushToast('代理尚未启动，请先启动后再测速', 'warning');
-        return;
-      }
-      if (testingNodesRef.current.has(node)) return;
-
-      void triggerHaptic('tick');
-      testingNodesRef.current.add(node);
-      setTestingNodes(new Set(testingNodesRef.current));
-
-      void testDelay({ node })
-        .then((res) => {
-          if (res.error) {
-            setGroups((prev) => patchNodeDelay(prev, node, null, false));
-            pushToast(`节点测速失败：${formatProxyError(res.error)}`, 'danger');
-            return;
-          }
-          const validDelay =
-            typeof res.delayMs === 'number' && Number.isFinite(res.delayMs) && res.delayMs > 0
-              ? res.delayMs
-              : null;
-          setGroups((prev) => patchNodeDelay(prev, node, validDelay, validDelay !== null));
-        })
-        .catch((err) => {
-          setGroups((prev) => patchNodeDelay(prev, node, null, false));
-          pushToast(formatProxyError(err), 'danger');
-        })
-        .finally(() => {
-          testingNodesRef.current.delete(node);
-          setTestingNodes(new Set(testingNodesRef.current));
-        });
-    },
-    [pushToast, statusRef, testDelay, triggerHaptic],
-  );
-
-  const handleTestGroupDelay = useCallback(
-    (group: string) => {
-      if (!statusRef.current.running) {
-        pushToast('代理尚未启动，请先启动后再测速', 'warning');
-        return;
-      }
-      void triggerHaptic('click');
-      setTestingGroup(group);
-      void testGroupDelay({ group })
-        .then((res) => {
-          if (!res?.delays) return;
-          setGroups((prev) => patchGroupDelays(prev, res.delays, group));
-          const values = Object.values(res.delays);
-          const okCount = values.filter(
-            (ms) => typeof ms === 'number' && Number.isFinite(ms) && ms > 0,
-          ).length;
-          if (okCount === 0) {
-            pushToast('整组测速完成，暂无可用节点', 'warning');
-          } else {
-            pushToast(`整组测速完成（${okCount} 个节点可用）`, 'success');
-          }
-        })
-        .catch((err) => pushToast(formatProxyError(err), 'danger'))
-        .finally(() => setTestingGroup((prev) => (prev === group ? null : prev)));
-    },
-    [pushToast, statusRef, testGroupDelay, triggerHaptic],
+    [mountedRef, pushToast, selectNode, triggerHaptic],
   );
 
   return {
     groups,
+    activeGroup,
+    effectiveChain,
     nodesLive,
+    nodesLiveRef,
     setNodesLive,
     selectedGroupName,
     sortByDelay,
-    testingNode,
-    testingNodes,
-    testingGroup,
+    ...probes,
     applyNodesList,
     selectGlobalGroupIfPresent,
     handleSelectGroup,
     handleToggleSortByDelay,
     handleSelectNode,
-    handleTestNodeDelay,
-    handleTestGroupDelay,
   };
 }

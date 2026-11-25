@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use proxy_core::config_gen::effective_dns_enhanced_mode;
 use proxy_core::rpc::{
     CloseConnectionsResponse, ListConnectionsParams, ListConnectionsResponse, ProxyTrafficResponse,
 };
@@ -9,7 +10,7 @@ use serde_json::Value;
 
 use super::error::ControllerResult;
 use super::{ProxyController, parse_params, to_value};
-use crate::diagnostics::run_diagnostics;
+use crate::diagnostics::{DiagnosticsContext, run_diagnostics};
 use crate::mihomo_api::summarize_connections;
 
 const DEFAULT_CONNECTIONS_LIMIT: usize = 100;
@@ -94,23 +95,25 @@ impl ProxyController {
     /// Handles `proxy.runDiagnostics` by running all Android routing, DNS, GeoData, and
     /// Google/FCM connectivity probes concurrently.
     pub(super) async fn rpc_run_diagnostics(&self) -> Value {
-        let (mixed_port, running, routing_mode, ipv6_enabled) = {
+        let ctx = {
             let g = self.inner.lock().await;
-            (
-                g.state.mixed_port,
-                g.proc.is_some(),
-                g.state.routing_mode,
-                g.state.advanced.ipv6,
-            )
+            DiagnosticsContext {
+                mixed_port: g.state.mixed_port,
+                running: g.proc.is_some(),
+                routing_mode: g.state.routing_mode,
+                ipv6_enabled: g.state.advanced.ipv6,
+                effective_dns_mode: effective_dns_enhanced_mode(
+                    &g.state.advanced,
+                    &g.state.app_routing,
+                ),
+                raw_core_logs: g
+                    .proc
+                    .as_ref()
+                    .map(|p| p.recent_stderr_lines(20))
+                    .unwrap_or_default(),
+            }
         };
-        let report = run_diagnostics(
-            &self.data_dir,
-            mixed_port,
-            running,
-            routing_mode,
-            ipv6_enabled,
-        )
-        .await;
+        let report = run_diagnostics(&self.data_dir, ctx).await;
         to_value(&report)
     }
 }

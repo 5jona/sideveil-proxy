@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use serde_yaml_ng::{Mapping, Value};
 
 use super::uri_parsers::{
-    parse_hysteria2_uri, parse_ss_uri, parse_trojan_uri, parse_vless_uri, parse_vmess_uri,
+    parse_anytls_uri, parse_hysteria2_uri, parse_ss_uri, parse_trojan_uri, parse_tuic_uri,
+    parse_vless_uri, parse_vmess_uri,
 };
 
 const KNOWN_SCHEMES: &[&str] = &[
@@ -15,6 +16,8 @@ const KNOWN_SCHEMES: &[&str] = &[
     "trojan://",
     "hysteria2://",
     "hy2://",
+    "tuic://",
+    "anytls://",
 ];
 
 /// Attempts to decode a raw Base64-encoded or newline-delimited proxy URI list into
@@ -99,6 +102,10 @@ fn parse_single_uri(uri: &str, seq: usize) -> Option<Mapping> {
         parse_hysteria2_uri(&uri[12..], seq)
     } else if lower_prefix.starts_with("hy2://") {
         parse_hysteria2_uri(&uri[6..], seq)
+    } else if lower_prefix.starts_with("tuic://") {
+        parse_tuic_uri(&uri[7..], seq)
+    } else if lower_prefix.starts_with("anytls://") {
+        parse_anytls_uri(&uri[9..], seq)
     } else {
         None
     }

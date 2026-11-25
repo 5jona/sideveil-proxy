@@ -9,6 +9,7 @@ import { formatProxyError } from './errors.ts';
 import {
   PROXY_DEFAULTS,
   type ProxySettingsResponse,
+  type ProxyStatusResponse,
   type SetAppRoutingParams,
   type SmartNetworkEnv,
   type ToggleAppPackageParams,
@@ -63,9 +64,10 @@ function formatEnvToast(env: SmartNetworkEnv, autoPaused: boolean): string {
 /** Dependencies injected into {@link useProxySettingsActions}. */
 export interface SettingsActionDeps {
   mountedRef: RefObject<boolean>;
+  statusRef: RefObject<ProxyStatusResponse>;
   triggerHaptic: (kind: 'click' | 'tick' | 'heavy') => Promise<void> | void;
   pushToast: (message: string, tone?: 'info' | 'success' | 'warning' | 'danger') => void;
-  refreshStatus: () => Promise<void>;
+  refreshStatus: () => Promise<ProxyStatusResponse | null>;
   updateAdvancedConfig: (params: UpdateAdvancedConfigParams) => Promise<ProxySettingsResponse>;
   updateSmartToggle: (params: UpdateSmartToggleParams) => Promise<ProxySettingsResponse>;
   evaluateSmartToggle: () => Promise<ProxySettingsResponse>;
@@ -79,6 +81,7 @@ export interface SettingsActionDeps {
  */
 export function useProxySettingsActions({
   mountedRef,
+  statusRef,
   triggerHaptic,
   pushToast,
   refreshStatus,
@@ -110,17 +113,29 @@ export function useProxySettingsActions({
         const res = await updateAdvancedConfig(patch);
         if (!mountedRef.current) return;
         applySettings(res);
-        await refreshStatus();
-        if (mountedRef.current) {
+        const latest = (await refreshStatus()) ?? statusRef.current;
+        if (!mountedRef.current) return;
+        if (latest.running && latest.fallbackActive) {
+          pushToast('高级配置已保存，但 TUN 接管异常已降级为本地端口', 'warning');
+        } else {
           pushToast('高级配置已保存并应用', 'success');
         }
       } catch (err) {
+        await refreshStatus().catch(() => null);
         if (mountedRef.current) pushToast(formatProxyError(err), 'danger');
       } finally {
         if (mountedRef.current) setSavingAdvanced(false);
       }
     },
-    [applySettings, mountedRef, pushToast, refreshStatus, triggerHaptic, updateAdvancedConfig],
+    [
+      applySettings,
+      mountedRef,
+      pushToast,
+      refreshStatus,
+      statusRef,
+      triggerHaptic,
+      updateAdvancedConfig,
+    ],
   );
 
   const handleUpdateSmartToggle = useCallback(
@@ -173,7 +188,11 @@ export function useProxySettingsActions({
         const res = await setAppRouting(params);
         if (!mountedRef.current) return;
         applySettings(res);
-        if (toastMessage) {
+        const latest = (await refreshStatus()) ?? statusRef.current;
+        if (!mountedRef.current) return;
+        if (latest.running && latest.fallbackActive) {
+          pushToast('分流列表已保存，但 TUN 接管异常已回退至本地端口', 'warning');
+        } else if (toastMessage) {
           pushToast(toastMessage, 'success');
         }
       } catch (err) {
@@ -182,7 +201,7 @@ export function useProxySettingsActions({
         if (mountedRef.current) setSavingAppRouting(false);
       }
     },
-    [applySettings, mountedRef, pushToast, setAppRouting, triggerHaptic],
+    [applySettings, mountedRef, pushToast, refreshStatus, setAppRouting, statusRef, triggerHaptic],
   );
 
   const handleToggleAppPackage = useCallback(
@@ -197,6 +216,8 @@ export function useProxySettingsActions({
         );
         if (!mountedRef.current) return;
         applySettings(res);
+        await refreshStatus();
+        if (!mountedRef.current) return;
         const nowRouted = isPackageRouted(res.appRouting, trimmed);
         pushToast(nowRouted ? `已将 ${trimmed} 切回代理` : `已将 ${trimmed} 设为直连`, 'success');
       } catch (err) {
@@ -205,7 +226,7 @@ export function useProxySettingsActions({
         if (mountedRef.current) setSavingAppRouting(false);
       }
     },
-    [applySettings, mountedRef, pushToast, toggleAppPackage, triggerHaptic],
+    [applySettings, mountedRef, pushToast, refreshStatus, toggleAppPackage, triggerHaptic],
   );
 
   return {

@@ -208,4 +208,5 @@ export interface DiagnosticCheckItem {
 export interface DiagnosticsResponse {
   checkedAtMs: number;
   items: DiagnosticCheckItem[];
+  coreLogTail?: string[];
 }

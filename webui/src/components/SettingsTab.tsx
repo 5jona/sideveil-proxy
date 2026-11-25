@@ -1,7 +1,7 @@
 /**
- * Settings tab providing routing mode selection (`tun` / `local`), per-app split-tunneling,
- * smart environment auto-toggle, advanced Mihomo core tuning, core diagnostics, and manual
- * emergency network rollback.
+ * Settings tab providing routing mode selection (`tun` / `local`), fallback recovery trigger,
+ * per-app split-tunneling, smart environment auto-toggle, advanced Mihomo core tuning, and
+ * manual emergency network rollback.
  */
 
 import {
@@ -12,7 +12,8 @@ import {
   type SegmentedControlOption,
   SettingRow,
 } from '@gojona/ui';
-import { RotateCcw, ShieldAlert } from 'lucide-react';
+import { RotateCcw, RotateCw, ShieldAlert } from 'lucide-react';
+import { isEffectiveTunMode } from '../statusHelpers.ts';
 import type {
   ProxySettingsResponse,
   ProxyStatusResponse,
@@ -34,12 +35,14 @@ const ROUTING_MODE_OPTIONS: readonly SegmentedControlOption<RoutingMode>[] = [
 export interface SettingsTabProps {
   status: ProxyStatusResponse;
   settings: ProxySettingsResponse;
+  foregroundPackage?: string | null;
   busy?: boolean;
   savingAdvanced?: boolean;
   savingSmartToggle?: boolean;
   savingAppRouting?: boolean;
   evaluatingSmart?: boolean;
   onChangeRoutingMode: (routingMode: RoutingMode) => void;
+  onRetryTun?: () => void;
   onUpdateAdvancedConfig: (patch: UpdateAdvancedConfigParams) => Promise<void> | void;
   onUpdateSmartToggle: (
     patch: UpdateSmartToggleParams,
@@ -56,26 +59,33 @@ export interface SettingsTabProps {
 export function SettingsTab({
   status,
   settings,
+  foregroundPackage = null,
   busy = false,
   savingAdvanced = false,
   savingSmartToggle = false,
   savingAppRouting = false,
   evaluatingSmart = false,
   onChangeRoutingMode,
+  onRetryTun,
   onUpdateAdvancedConfig,
   onUpdateSmartToggle,
   onEvaluateSmartToggle,
   onSetAppRouting,
   onRollbackNetwork,
 }: SettingsTabProps) {
+  const isFallback = status.running && status.fallbackActive;
+  const routingBadge = isFallback
+    ? { label: 'TUN 回退本地', variant: 'warning' as const }
+    : status.routingMode === 'tun'
+      ? { label: 'TUN 透明接管', variant: 'accent' as const }
+      : { label: '纯本地代理端口', variant: 'neutral' as const };
+
   return (
     <div className="flex flex-col gap-2.5">
       <Card className="flex flex-col gap-2.5 p-3">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[var(--text-primary)]">路由接管模式</span>
-          <Badge variant={status.routingMode === 'tun' ? 'accent' : 'neutral'}>
-            {status.routingMode === 'tun' ? 'TUN 透明接管' : '纯本地代理端口'}
-          </Badge>
+          <Badge variant={routingBadge.variant}>{routingBadge.label}</Badge>
         </div>
 
         <SegmentedControl
@@ -87,6 +97,19 @@ export function SettingsTab({
           ariaLabel="路由接管模式切换"
         />
 
+        {isFallback && onRetryTun ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            aria-label="重新尝试激活 TUN 透明路由"
+            onClick={onRetryTun}
+          >
+            <RotateCw className="size-3.5" />
+            <span>重试激活 TUN 透明接管</span>
+          </Button>
+        ) : null}
+
         <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
           防断网机制：采用独立路由表 + 崩溃自动回滚 + 自动放行局域网 / SSH / 私有
           DNS，确保代理进程重启或切换配置时永不锁死宿主机网络。
@@ -95,6 +118,8 @@ export function SettingsTab({
 
       <AppRoutingCard
         appRouting={settings.appRouting}
+        tunEffective={isEffectiveTunMode(status)}
+        foregroundPackage={foregroundPackage}
         busy={busy}
         saving={savingAppRouting}
         onSetAppRouting={onSetAppRouting}
@@ -157,6 +182,7 @@ export function SettingsTab({
           size="md"
           className="w-full"
           disabled={busy}
+          aria-label="紧急停止代理并手动回滚恢复宿主机网络"
           onClick={onRollbackNetwork}
         >
           <RotateCcw className="size-3.5" />

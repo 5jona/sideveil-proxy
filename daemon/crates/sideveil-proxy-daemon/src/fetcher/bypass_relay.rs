@@ -2,6 +2,11 @@
 //! `SO_MARK = 0x00200000` (`MIHOMO_BYPASS_MARK`) so subscription recovery requests
 //! bypass `sideveil-tun0` even when the currently selected proxy node is dead.
 
+mod dns;
+#[cfg(test)]
+mod dns_tests;
+mod dns_wire;
+
 use std::io;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -10,6 +15,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::oneshot;
 
+use self::dns::resolve_marked;
 use crate::routing::MIHOMO_BYPASS_MARK;
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -169,7 +175,7 @@ fn split_http_proxy_target(target: &str) -> Option<(String, String)> {
 }
 
 async fn connect_marked(authority: &str) -> io::Result<TcpStream> {
-    let addrs = tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host(authority))
+    let addrs = tokio::time::timeout(CONNECT_TIMEOUT, resolve_marked(authority))
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "DNS lookup timed out"))??;
 
@@ -193,11 +199,14 @@ async fn connect_marked(authority: &str) -> io::Result<TcpStream> {
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn apply_bypass_mark(socket: &TcpSocket) {
     use std::os::fd::AsRawFd;
+    apply_bypass_mark_fd(socket.as_raw_fd());
+}
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) fn apply_bypass_mark_fd(fd: std::os::fd::RawFd) {
     let mark: libc::c_int = MIHOMO_BYPASS_MARK.cast_signed();
-    let fd = socket.as_raw_fd();
-    // SAFETY: `fd` is a live TCP socket owned by `socket`, and `mark` is a valid `c_int`
-    // with exact size `size_of::<c_int>()` for `SOL_SOCKET` / `SO_MARK`.
+    // SAFETY: `fd` is a live socket descriptor owned by the caller, and `mark` is a valid
+    // `c_int` with exact size `size_of::<c_int>()` for `SOL_SOCKET` / `SO_MARK`.
     #[allow(unsafe_code)]
     unsafe {
         let _ = libc::setsockopt(

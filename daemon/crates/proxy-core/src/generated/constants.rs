@@ -10,7 +10,7 @@ pub mod defaults {
     pub const DEFAULT_OPENCLASH_PORT: u16 = 9090;
     pub const DEFAULT_AUTO_UPDATE_HOURS: u32 = 24;
     pub const DEFAULT_DELAY_TEST_URL: &str = "http://www.gstatic.com/generate_204";
-    pub const DEFAULT_DELAY_TIMEOUT_MS: u32 = 3000;
+    pub const DEFAULT_DELAY_TIMEOUT_MS: u32 = 5000;
 }
 
 /// Shared JSON-RPC 2.0 and SideVeil Proxy domain error codes.

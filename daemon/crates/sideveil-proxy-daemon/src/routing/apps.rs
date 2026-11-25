@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 const PACKAGES_LIST_PATH: &str = "/data/system/packages.list";
-const ANDROID_USER_ROOT: &str = "/data/user";
+const ANDROID_USER_ROOTS: &[&str] = &["/data/user", "/data/user_de"];
 /// Android `UserHandle.PER_USER_RANGE`: `uid = user_id * 100_000 + app_id`.
 pub const ANDROID_PER_USER_RANGE: u32 = 100_000;
 
@@ -25,17 +25,19 @@ pub fn parse_packages_list(content: &str) -> HashMap<String, u32> {
     map
 }
 
-/// Discovers active numeric Android user IDs under `user_root` (e.g. `0`, `10`, `999`),
-/// always ensuring primary user `0` is present.
-pub fn discover_android_user_ids(user_root: &Path) -> Vec<u32> {
+/// Discovers and deduplicates numeric Android user IDs across multiple roots
+/// (e.g. `/data/user` and `/data/user_de`), always ensuring primary user `0` is present.
+pub fn discover_android_user_ids(user_roots: &[&Path]) -> Vec<u32> {
     let mut users = BTreeSet::new();
     users.insert(0);
-    if let Ok(entries) = fs::read_dir(user_root) {
-        for entry in entries.flatten() {
-            if let Some(name) = entry.file_name().to_str()
-                && let Ok(user_id) = name.parse::<u32>()
-            {
-                users.insert(user_id);
+    for user_root in user_roots {
+        if let Ok(entries) = fs::read_dir(user_root) {
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str()
+                    && let Ok(user_id) = name.parse::<u32>()
+                {
+                    users.insert(user_id);
+                }
             }
         }
     }
@@ -64,7 +66,7 @@ pub fn expand_uids_for_users(
     uids.into_iter().collect()
 }
 
-/// Resolves Android package names against `/data/system/packages.list` and `/data/user/`.
+/// Resolves Android package names against `/data/system/packages.list`, `/data/user/`, and `/data/user_de/`.
 pub fn resolve_app_uids(packages: &[String]) -> Vec<u32> {
     if packages.is_empty() {
         return Vec::new();
@@ -73,7 +75,8 @@ pub fn resolve_app_uids(packages: &[String]) -> Vec<u32> {
         return Vec::new();
     };
     let app_ids = parse_packages_list(&raw);
-    let user_ids = discover_android_user_ids(Path::new(ANDROID_USER_ROOT));
+    let roots: Vec<&Path> = ANDROID_USER_ROOTS.iter().map(Path::new).collect();
+    let user_ids = discover_android_user_ids(&roots);
     expand_uids_for_users(packages, &app_ids, &user_ids)
 }
 
@@ -111,13 +114,20 @@ malformed_line_without_uid
     fn discover_android_user_ids_includes_zero_and_numeric_dirs() {
         let dir = std::env::temp_dir().join(format!("sideveil-user-scan-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("0")).expect("user 0");
-        fs::create_dir_all(dir.join("10")).expect("user 10");
-        fs::create_dir_all(dir.join("999")).expect("dual app user 999");
-        fs::create_dir_all(dir.join("not-a-user")).expect("ignored dir");
+        let user_dir = dir.join("user");
+        let user_de_dir = dir.join("user_de");
+        fs::create_dir_all(user_dir.join("0")).expect("user 0");
+        fs::create_dir_all(user_dir.join("10")).expect("user 10");
+        fs::create_dir_all(user_dir.join("999")).expect("dual app user 999");
+        fs::create_dir_all(user_dir.join("not-a-user")).expect("ignored dir");
+        fs::create_dir_all(user_de_dir.join("10")).expect("dup user 10");
+        fs::create_dir_all(user_de_dir.join("11")).expect("de-only user 11");
 
-        let users = discover_android_user_ids(&dir);
-        assert_eq!(users, vec![0, 10, 999]);
+        assert_eq!(discover_android_user_ids(&[&user_dir]), vec![0, 10, 999]);
+        assert_eq!(
+            discover_android_user_ids(&[&user_dir, &user_de_dir]),
+            vec![0, 10, 11, 999]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

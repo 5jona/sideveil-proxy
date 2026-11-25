@@ -1,12 +1,15 @@
 /**
  * Pure formatting and semantic tone helpers for byte quotas, live throughput,
- * expiration countdowns, and node latency.
+ * expiration countdowns, relative update timestamps, and node latency.
  */
 
 import type { DelayBadgeTone } from './types.ts';
 
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
 const SECONDS_PER_DAY = 86_400;
+const MS_PER_MINUTE = 60_000;
+const MS_PER_HOUR = 3_600_000;
+const MS_PER_DAY = 86_400_000;
 
 /**
  * Formats a byte count into a human-readable string (e.g. `15.5 MB` or `128 GB`).
@@ -65,6 +68,33 @@ export function formatExpireCountdown(
     return '不足 1 天';
   }
   return `剩余 ${days} 天`;
+}
+
+/**
+ * Formats a subscription `updatedAtMs` epoch timestamp into a concise Chinese relative label.
+ */
+export function formatUpdatedRelative(
+  updatedAtMs?: number | null,
+  nowMs: number = Date.now(),
+): string {
+  if (updatedAtMs == null || !Number.isFinite(updatedAtMs) || updatedAtMs <= 0) {
+    return '尚未同步';
+  }
+  const diffMs = Math.max(0, nowMs - updatedAtMs);
+  if (diffMs < MS_PER_MINUTE) {
+    return '刚刚更新';
+  }
+  if (diffMs < MS_PER_HOUR) {
+    return `${Math.floor(diffMs / MS_PER_MINUTE)} 分钟前更新`;
+  }
+  if (diffMs < MS_PER_DAY) {
+    return `${Math.floor(diffMs / MS_PER_HOUR)} 小时前更新`;
+  }
+  const days = Math.floor(diffMs / MS_PER_DAY);
+  if (days <= 30) {
+    return `${days} 天前更新`;
+  }
+  return `${new Date(updatedAtMs).toISOString().slice(0, 10)} 更新`;
 }
 
 /**

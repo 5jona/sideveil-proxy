@@ -1,35 +1,15 @@
 /**
- * Strategy groups and proxy nodes tab supporting horizontal group chips, instant node search,
- * hide-unavailable filtering, delay sorting, global-mode hint, and concurrent latency probing.
+ * Strategy groups and proxy nodes tab supporting horizontal group chips, effective chain display,
+ * direct-mode warning, nested sub-group drill-down, quick node locator, and concurrent probing.
  */
 
-import {
-  Badge,
-  Button,
-  Card,
-  EmptyState,
-  type FilterChipOption,
-  FilterChips,
-  Input,
-  StatusBanner,
-} from '@gojona/ui';
-import { ArrowUpDown, EyeOff, Network, Play, Search, X, Zap } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { filterNodes, sortNodesByDelay } from '../nodeState.ts';
+import { Button, EmptyState, type FilterChipOption, FilterChips, StatusBanner } from '@gojona/ui';
+import { Network, Play, Search } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { filterNodes, resolveEffectiveChain, sortNodesByDelay } from '../nodeState.ts';
 import type { ProxyGroupView, ProxyMode } from '../types.ts';
 import { NodeRowCard } from './NodeRowCard.tsx';
-
-function formatGroupModeLabel(group: ProxyGroupView): string {
-  const normalized = group.groupType
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_-]+/g, '');
-  if (normalized === 'urltest') return '自动优选';
-  if (normalized === 'fallback') return '故障转移';
-  if (normalized === 'loadbalance') return '负载均衡';
-  if (normalized === 'relay') return '链式代理';
-  return group.selectable ? '手动选择' : group.groupType;
-}
+import { NodesToolbarCard } from './NodesToolbarCard.tsx';
 
 /** Props for {@link NodesTab}. */
 export interface NodesTabProps {
@@ -49,6 +29,7 @@ export interface NodesTabProps {
   onSelectNode: (groupName: string, nodeName: string) => void;
   onTestNodeDelay: (nodeName: string) => void;
   onTestGroupDelay: (groupName: string) => void;
+  onChangeProxyMode?: (mode: ProxyMode) => void;
   onGoToImport: () => void;
   onStartProxy: () => void;
 }
@@ -73,12 +54,14 @@ export function NodesTab({
   onSelectNode,
   onTestNodeDelay,
   onTestGroupDelay,
+  onChangeProxyMode,
   onGoToImport,
   onStartProxy,
 }: NodesTabProps) {
   const [localSortByDelay, setLocalSortByDelay] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [hideUnavailable, setHideUnavailable] = useState(false);
+  const listRef = useRef<HTMLUListElement | null>(null);
 
   const sortByDelay = controlledSortByDelay ?? localSortByDelay;
   const handleToggleSort = () => {
@@ -89,10 +72,17 @@ export function NodesTab({
     }
   };
 
+  const groupMap = useMemo(() => new Map(groups.map((g) => [g.name, g])), [groups]);
+
   const activeGroup = useMemo(() => {
     if (groups.length === 0) return null;
     return groups.find((item) => item.name === selectedGroupName) ?? groups[0];
   }, [groups, selectedGroupName]);
+
+  const effectiveChain = useMemo(
+    () => (activeGroup ? resolveEffectiveChain(groups, activeGroup.name) : []),
+    [activeGroup, groups],
+  );
 
   const chipOptions = useMemo<FilterChipOption<string>[]>(
     () =>
@@ -111,6 +101,11 @@ export function NodesTab({
     const filtered = filterNodes(activeGroup.nodes, searchQuery, hideUnavailable, isLive);
     return sortNodesByDelay(filtered, isLive && sortByDelay);
   }, [activeGroup, hideUnavailable, isLive, searchQuery, sortByDelay]);
+
+  const handleLocateSelected = useCallback(() => {
+    const targetEl = listRef.current?.querySelector<HTMLElement>('[data-selected-node="true"]');
+    targetEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, []);
 
   if (!hasSubscription && groups.length === 0) {
     return (
@@ -154,7 +149,6 @@ export function NodesTab({
   }
 
   const isGroupTesting = testingGroup === activeGroup.name;
-  const groupModeLabel = formatGroupModeLabel(activeGroup);
   const hasFilter = searchQuery.trim().length > 0 || (isLive && hideUnavailable);
 
   return (
@@ -172,7 +166,25 @@ export function NodesTab({
         />
       ) : null}
 
-      {proxyMode === 'global' ? (
+      {proxyMode === 'direct' ? (
+        <StatusBanner
+          tone="warning"
+          title="当前处于「直连」模式"
+          description="全部网络请求均直接连接而不经过下方任何代理节点；日常代理请切回「规则」模式。"
+          action={
+            onChangeProxyMode ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label="切回规则分流模式"
+                onClick={() => onChangeProxyMode('rule')}
+              >
+                切回规则
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : proxyMode === 'global' ? (
         <StatusBanner
           tone="info"
           title="全局代理模式生效中"
@@ -187,80 +199,23 @@ export function NodesTab({
         ariaLabel="策略组切换"
       />
 
-      <Card className="flex flex-col gap-2 px-3 py-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Badge variant={activeGroup.selectable ? 'accent' : 'neutral'}>{groupModeLabel}</Badge>
-          <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--text-primary)]">
-            当前：{activeGroup.selected || '未选择'}
-          </span>
-          <span className="shrink-0 text-[11px] text-[var(--text-secondary)] tabular-nums">
-            {hasFilter
-              ? `${displayedNodes.length}/${activeGroup.nodes.length}`
-              : `${activeGroup.nodes.length} 节点`}
-          </span>
-        </div>
-
-        <div className="relative flex items-center">
-          <Search
-            className="pointer-events-none absolute left-2.5 size-3.5 text-[var(--text-secondary)]"
-            aria-hidden="true"
-          />
-          <Input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索节点或协议（如 香港 / JP / VLESS / Hy2）"
-            aria-label="搜索节点名称或协议"
-            className="pl-8 pr-8"
-          />
-          {searchQuery.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="清除节点搜索"
-              className="absolute right-2 flex size-5 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              <X className="size-3.5" />
-            </button>
-          ) : null}
-        </div>
-
-        {running ? (
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1">
-              <Button
-                size="sm"
-                variant={sortByDelay ? 'pill' : 'secondary'}
-                aria-pressed={sortByDelay}
-                aria-label={sortByDelay ? '恢复节点原序' : '按延迟从低到高排序'}
-                onClick={handleToggleSort}
-              >
-                <ArrowUpDown className="size-3" />
-                <span>{sortByDelay ? '原序' : '按延迟'}</span>
-              </Button>
-              <Button
-                size="sm"
-                variant={hideUnavailable ? 'pill' : 'secondary'}
-                aria-pressed={hideUnavailable}
-                aria-label={hideUnavailable ? '显示超时或不可用节点' : '隐藏超时与不可用节点'}
-                onClick={() => setHideUnavailable((prev) => !prev)}
-              >
-                <EyeOff className="size-3" />
-                <span>隐藏超时</span>
-              </Button>
-            </div>
-            <Button
-              size="sm"
-              variant="pill"
-              disabled={!isLive || isGroupTesting}
-              aria-label={`对策略组 ${activeGroup.name} 执行整组测速`}
-              onClick={() => onTestGroupDelay(activeGroup.name)}
-            >
-              <Zap className="size-3" />
-              <span>{isGroupTesting ? '测速中...' : '分组测速'}</span>
-            </Button>
-          </div>
-        ) : null}
-      </Card>
+      <NodesToolbarCard
+        activeGroup={activeGroup}
+        effectiveChain={effectiveChain}
+        displayedCount={displayedNodes.length}
+        hasFilter={hasFilter}
+        running={running}
+        isLive={isLive}
+        isGroupTesting={isGroupTesting}
+        searchQuery={searchQuery}
+        sortByDelay={sortByDelay}
+        hideUnavailable={hideUnavailable}
+        onChangeSearch={setSearchQuery}
+        onToggleSort={handleToggleSort}
+        onToggleHideUnavailable={() => setHideUnavailable((prev) => !prev)}
+        onTestGroupDelay={onTestGroupDelay}
+        onLocateSelected={handleLocateSelected}
+      />
 
       {displayedNodes.length === 0 ? (
         <EmptyState
@@ -281,11 +236,16 @@ export function NodesTab({
           }
         />
       ) : (
-        <ul className="flex flex-col gap-1.5" aria-label={`${activeGroup.name} 节点列表`}>
+        <ul
+          ref={listRef}
+          className="flex flex-col gap-1.5"
+          aria-label={`${activeGroup.name} 节点列表`}
+        >
           {displayedNodes.map((node) => {
             const nodeTesting =
               isGroupTesting ||
               (testingNodes ? testingNodes.has(node.name) : testingNode === node.name);
+            const targetSubGroup = groupMap.get(node.name);
             return (
               <NodeRowCard
                 key={node.name}
@@ -295,8 +255,10 @@ export function NodesTab({
                 selectable={activeGroup.selectable}
                 live={isLive}
                 isTesting={nodeTesting}
+                subGroupSelected={targetSubGroup ? targetSubGroup.selected || '未选择' : null}
                 onSelectNode={onSelectNode}
                 onTestNodeDelay={onTestNodeDelay}
+                onJumpToGroup={targetSubGroup ? onSelectGroup : undefined}
               />
             );
           })}

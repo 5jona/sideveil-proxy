@@ -1,10 +1,13 @@
-//! Per-protocol proxy URI parsers (`ss`, `vmess`, `vless`, `trojan`, `hysteria2`/`hy2`)
+//! Per-protocol proxy URI parsers (`ss`, `vmess`, `vless`, `trojan`, `hysteria2`, `tuic`, `anytls`)
 //! emitting ClashMeta (Mihomo) proxy node mappings.
+
+mod modern;
 
 use std::collections::HashMap;
 
 use serde_yaml_ng::{Mapping, Value};
 
+pub(super) use self::modern::{parse_anytls_uri, parse_hysteria2_uri, parse_tuic_uri};
 use super::uri_decode::{decode_base64_lenient, percent_decode, ykey, ystr};
 
 pub(super) fn parse_ss_uri(rest: &str, seq: usize) -> Option<Mapping> {
@@ -196,46 +199,7 @@ pub(super) fn parse_trojan_uri(rest: &str, seq: usize) -> Option<Mapping> {
     Some(node)
 }
 
-pub(super) fn parse_hysteria2_uri(rest: &str, seq: usize) -> Option<Mapping> {
-    let (body, fragment) = split_fragment(rest);
-    let (authority, query_str) = split_query(body);
-    let (auth_raw, hostport) = authority.rsplit_once('@')?;
-    let (host, port) = split_host_port(hostport)?;
-    let password = percent_decode(auth_raw);
-    if password.is_empty() || host.is_empty() {
-        return None;
-    }
-
-    let q = parse_query(query_str);
-    let name = fallback_name(fragment, "Hysteria2", seq);
-    let mut node = Mapping::new();
-    node.insert(ykey("name"), ystr(&name));
-    node.insert(ykey("type"), ystr("hysteria2"));
-    node.insert(ykey("server"), ystr(&host));
-    node.insert(ykey("port"), Value::Number(port.into()));
-    node.insert(ykey("password"), ystr(&password));
-
-    if let Some(sni) = q.get("sni").filter(|s| !s.is_empty()) {
-        node.insert(ykey("sni"), ystr(sni));
-    }
-    if let Some(obfs) = q.get("obfs").filter(|s| !s.is_empty()) {
-        node.insert(ykey("obfs"), ystr(obfs));
-    }
-    if let Some(obfs_pw) = q.get("obfs-password").filter(|s| !s.is_empty()) {
-        node.insert(ykey("obfs-password"), ystr(obfs_pw));
-    }
-    if let Some(ports) = q
-        .get("mport")
-        .or_else(|| q.get("ports"))
-        .filter(|s| !s.is_empty())
-    {
-        node.insert(ykey("ports"), ystr(ports));
-    }
-    apply_alpn_and_insecure(&mut node, &q);
-    Some(node)
-}
-
-fn apply_alpn_and_insecure(node: &mut Mapping, q: &HashMap<String, String>) {
+pub(super) fn apply_alpn_and_insecure(node: &mut Mapping, q: &HashMap<String, String>) {
     if let Some(alpn) = q.get("alpn").filter(|s| !s.is_empty()) {
         let items: Vec<Value> = alpn
             .split(',')
@@ -249,6 +213,7 @@ fn apply_alpn_and_insecure(node: &mut Mapping, q: &HashMap<String, String>) {
     }
     let insecure = q
         .get("allowInsecure")
+        .or_else(|| q.get("allow_insecure"))
         .or_else(|| q.get("insecure"))
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     if insecure {
@@ -304,21 +269,21 @@ fn apply_transport(
     }
 }
 
-fn split_fragment(s: &str) -> (&str, Option<&str>) {
+pub(super) fn split_fragment(s: &str) -> (&str, Option<&str>) {
     match s.split_once('#') {
         Some((head, frag)) => (head, Some(frag)),
         None => (s, None),
     }
 }
 
-fn split_query(s: &str) -> (&str, &str) {
+pub(super) fn split_query(s: &str) -> (&str, &str) {
     match s.split_once('?') {
         Some((head, q)) => (head, q),
         None => (s, ""),
     }
 }
 
-fn parse_query(query: &str) -> HashMap<String, String> {
+pub(super) fn parse_query(query: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
@@ -331,7 +296,7 @@ fn parse_query(query: &str) -> HashMap<String, String> {
     map
 }
 
-fn split_host_port(raw: &str) -> Option<(String, u16)> {
+pub(super) fn split_host_port(raw: &str) -> Option<(String, u16)> {
     let trimmed = raw.trim().trim_end_matches('/');
     if let Some(rest) = trimmed.strip_prefix('[') {
         let (host, after) = rest.split_once(']')?;
@@ -344,7 +309,7 @@ fn split_host_port(raw: &str) -> Option<(String, u16)> {
     (!host.is_empty() && port > 0).then(|| (host.to_owned(), port))
 }
 
-fn fallback_name(fragment: Option<&str>, prefix: &str, seq: usize) -> String {
+pub(super) fn fallback_name(fragment: Option<&str>, prefix: &str, seq: usize) -> String {
     fragment
         .map(percent_decode)
         .map(|s| s.trim().to_owned())

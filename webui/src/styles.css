@@ -7,3 +7,9 @@
   contain-intrinsic-size: auto 58px;
   contain: layout style;
 }
+
+.proxy-conn-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
+  contain: layout style;
+}

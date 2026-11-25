@@ -918,6 +918,19 @@
           "items": {
             "$ref": "#/$defs/DiagnosticCheckItem"
           }
+        },
+        "coreLogTail": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,

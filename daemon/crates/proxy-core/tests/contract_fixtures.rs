@@ -107,6 +107,11 @@ fn golden_positive_fixtures_round_trip_losslessly() {
 
     let diag: DiagnosticsResponse = assert_round_trip("DiagnosticsResponse.ok.json");
     assert_eq!(diag.items.len(), 2);
+    assert!(diag.core_log_tail.is_none());
+
+    let diag_tail: DiagnosticsResponse = assert_round_trip("DiagnosticsResponse.withLogTail.json");
+    assert_eq!(diag_tail.items.len(), 1);
+    assert_eq!(diag_tail.core_log_tail.as_ref().map(Vec::len), Some(1));
 }
 
 #[test]

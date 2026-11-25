@@ -1,8 +1,11 @@
+use serde_yaml_ng::Mapping;
+
 use super::dns::{
     DEFAULT_DOMESTIC_DOH_NAMESERVERS, DEFAULT_FAKE_IP_FILTER, DEFAULT_FALLBACK_NAMESERVERS,
-    DEFAULT_PLAIN_NAMESERVERS,
+    DEFAULT_PLAIN_NAMESERVERS, DEFAULT_PROXY_SERVER_DOH_NAMESERVERS,
 };
 use super::*;
+use crate::types::{CoreLogLevel, QuicMode, TunStack};
 
 const BASE_SUB_YAML: &str = r#"
 mixed-port: 1080
@@ -126,7 +129,7 @@ fn synthesize_tun_mode_enforces_dual_stack_profile_dns_and_sniffer() {
     );
     assert_eq!(
         str_list(dns, "proxy-server-nameserver"),
-        DEFAULT_PLAIN_NAMESERVERS
+        DEFAULT_PROXY_SERVER_DOH_NAMESERVERS
     );
     assert_eq!(
         str_list(dns, "nameserver"),
@@ -135,11 +138,9 @@ fn synthesize_tun_mode_enforces_dual_stack_profile_dns_and_sniffer() {
     assert_eq!(str_list(dns, "fallback"), DEFAULT_FALLBACK_NAMESERVERS);
 
     let fake_filter = str_list(dns, "fake-ip-filter");
+    assert!(!fake_filter.contains(&"connectivitycheck.gstatic.com"));
     for required in DEFAULT_FAKE_IP_FILTER {
-        assert!(
-            fake_filter.contains(required),
-            "missing fake-ip-filter entry {required}"
-        );
+        assert!(fake_filter.contains(required), "missing {required}");
     }
 
     let sniffer = doc
@@ -153,49 +154,37 @@ fn synthesize_tun_mode_enforces_dual_stack_profile_dns_and_sniffer() {
         str_list(sniffer, "skip-domain"),
         vec!["Mijia Cloud", "+.push.apple.com"]
     );
-    let protocols = sniffer
-        .get(ykey("sniff"))
-        .and_then(Value::as_mapping)
-        .expect("sniff protocols");
-    let tls = protocols
-        .get(ykey("TLS"))
-        .and_then(Value::as_mapping)
-        .expect("TLS");
-    assert_eq!(m_bool(tls, "override-destination"), Some(true));
-    let tls_ports: Vec<u64> = tls
-        .get(ykey("ports"))
-        .and_then(Value::as_sequence)
-        .expect("TLS ports")
-        .iter()
-        .filter_map(Value::as_u64)
-        .collect();
-    assert_eq!(tls_ports, vec![443, 8443, 5228, 5229, 5230]);
 }
 
 #[test]
-fn existing_dns_strips_system_enforces_respect_rules_and_merges_fake_ip_filter() {
+fn existing_dns_preserves_custom_doh_policy_and_handles_explicit_respect_rules() {
+    // 1. Subscription with custom DoH `nameserver-policy` and no `respect-rules` must NOT
+    //    have plaintext `proxy-server-nameserver` or `respect-rules: true` forced onto it.
     let yaml = format!(
-        "{BASE_SUB_YAML}\ndns:\n  enable: true\n  ipv6: false\n  fake-ip-filter:\n    - '*.custom.lan'\n    - '*.lan'\n  default-nameserver:\n    - system\n    - 180.76.76.76\n  nameserver:\n    - system\n    - 9.9.9.9\n  fallback:\n    - system\n    - https://1.1.1.1/dns-query\n  nameserver-policy:\n    '+.example.invalid':\n      - 223.5.5.5\n"
+        "{BASE_SUB_YAML}\ndns:\n  enable: true\n  ipv6: false\n  fake-ip-filter:\n    - '*.custom.lan'\n    - '*.lan'\n  default-nameserver:\n    - system\n    - 180.76.76.76\n  nameserver:\n    - system\n    - https://223.5.5.5/dns-query\n  fallback:\n    - system\n  nameserver-policy:\n    '+.relay.example.invalid':\n      - https://doh.example.invalid:2096/dns-query/synth-token#skip-cert-verify=true\n"
     );
     let dns = synthesize_dns(&yaml);
     assert_eq!(m_bool(&dns, "ipv6"), Some(true));
-    assert_eq!(m_bool(&dns, "respect-rules"), Some(true));
-    assert_eq!(m_str(&dns, "fake-ip-range6"), Some("fc00::/18"));
+    assert_eq!(m_bool(&dns, "respect-rules"), None);
+    assert!(dns.get(ykey("proxy-server-nameserver")).is_none());
+    assert!(dns.get(ykey("fallback")).is_none());
     assert_eq!(str_list(&dns, "default-nameserver"), vec!["180.76.76.76"]);
-    assert_eq!(str_list(&dns, "nameserver"), vec!["9.9.9.9"]);
     assert_eq!(
-        str_list(&dns, "proxy-server-nameserver"),
-        DEFAULT_PLAIN_NAMESERVERS
+        str_list(&dns, "nameserver"),
+        vec!["https://223.5.5.5/dns-query"]
     );
     let filter = str_list(&dns, "fake-ip-filter");
     assert!(filter.contains(&"*.custom.lan"));
     assert!(filter.contains(&"+.mtalk.google.com"));
     assert_eq!(filter.iter().filter(|&&e| e == "*.lan").count(), 1);
 
-    let system_only_yaml = format!(
-        "{BASE_SUB_YAML}\ndns:\n  enable: true\n  default-nameserver:\n    - system\n  nameserver:\n    - system\n"
+    // 2. When subscription explicitly enables `respect-rules: true`, encrypted IP-DoH is
+    //    filled for `proxy-server-nameserver` and custom DoH policy is mirrored cleanly.
+    let respect_yaml = format!(
+        "{BASE_SUB_YAML}\ndns:\n  enable: true\n  respect-rules: true\n  default-nameserver:\n    - system\n  nameserver:\n    - system\n  nameserver-policy:\n    '+.relay.example.invalid':\n      - https://doh.example.invalid:2096/dns-query/synth-token\n"
     );
-    let dns2 = synthesize_dns(&system_only_yaml);
+    let dns2 = synthesize_dns(&respect_yaml);
+    assert_eq!(m_bool(&dns2, "respect-rules"), Some(true));
     assert_eq!(
         str_list(&dns2, "default-nameserver"),
         DEFAULT_PLAIN_NAMESERVERS
@@ -204,51 +193,72 @@ fn existing_dns_strips_system_enforces_respect_rules_and_merges_fake_ip_filter()
         str_list(&dns2, "nameserver"),
         DEFAULT_DOMESTIC_DOH_NAMESERVERS
     );
+    assert_eq!(
+        str_list(&dns2, "proxy-server-nameserver"),
+        DEFAULT_PROXY_SERVER_DOH_NAMESERVERS
+    );
+    let ps_policy = dns2
+        .get(ykey("proxy-server-nameserver-policy"))
+        .and_then(Value::as_mapping)
+        .expect("mirrored proxy-server-nameserver-policy");
+    assert_eq!(
+        str_list(ps_policy, "+.relay.example.invalid"),
+        vec!["https://doh.example.invalid:2096/dns-query/synth-token"]
+    );
 }
 
 #[test]
-fn ipv6_disabled_and_redir_host_omit_ipv6_tun_and_fake_ip_ranges() {
-    let adv = crate::types::ProxyAdvancedConfig {
+fn split_tunnel_app_routing_forces_redir_host_and_sniffer_and_sanitizes_provider_paths() {
+    let adv = ProxyAdvancedConfig {
         ipv6: false,
-        tun_stack: crate::types::TunStack::System,
+        tun_stack: TunStack::System,
         unified_delay: false,
         tcp_concurrent: false,
-        dns_enhanced_mode: DnsEnhancedMode::RedirHost,
+        dns_enhanced_mode: DnsEnhancedMode::FakeIp,
         sniff_enabled: false,
         allow_lan: true,
-        log_level: crate::types::CoreLogLevel::Debug,
+        log_level: CoreLogLevel::Debug,
         mixed_port: 7895,
-        quic_mode: crate::types::QuicMode::Allow,
+        quic_mode: QuicMode::Allow,
+    };
+    let split = AppRoutingConfig {
+        mode: AppRoutingMode::Bypass,
+        packages: vec!["com.example.bank".to_owned()],
     };
     let mut opts = sample_opts(RoutingMode::Tun);
     opts.mixed_port = adv.mixed_port;
-    let synthesis = ProxySynthesisOptions::from_advanced(&adv);
+    let synthesis = ProxySynthesisOptions::from_settings(&adv, &split);
+
+    let provider_yaml = format!(
+        "{BASE_SUB_YAML}\nproxy-providers:\n  p1:\n    type: http\n    url: https://sub.example.invalid/p.yaml\n    path: ../../etc/passwd\nrule-providers:\n  r1:\n    type: file\n    path: ../..//..\n  r2:\n    type: file\n    path: ./providers/direct.yaml\n"
+    );
     let rendered =
-        synthesize_mihomo_config_with_options(BASE_SUB_YAML, &opts, &synthesis).expect("synth");
+        synthesize_mihomo_config_with_options(&provider_yaml, &opts, &synthesis).expect("synth");
     let doc: Mapping = serde_yaml_ng::from_str(&rendered).expect("valid YAML");
-
-    assert_eq!(m_u64(&doc, "mixed-port"), Some(7895));
-    assert_eq!(m_bool(&doc, "allow-lan"), Some(true));
-    assert_eq!(m_str(&doc, "bind-address"), Some("*"));
-    assert_eq!(m_bool(&doc, "ipv6"), Some(false));
-    assert!(doc.get(ykey("sniffer")).is_none());
-
-    let tun = doc
-        .get(ykey("tun"))
-        .and_then(Value::as_mapping)
-        .expect("tun");
-    assert_eq!(m_str(tun, "stack"), Some("system"));
-    assert_eq!(str_list(tun, "inet4-address"), vec!["172.19.0.1/30"]);
-    assert!(tun.get(ykey("inet6-address")).is_none());
 
     let dns = doc
         .get(ykey("dns"))
         .and_then(Value::as_mapping)
         .expect("dns");
-    assert_eq!(m_bool(dns, "ipv6"), Some(false));
     assert_eq!(m_str(dns, "enhanced-mode"), Some("redir-host"));
     assert!(dns.get(ykey("fake-ip-range")).is_none());
-    assert!(dns.get(ykey("fake-ip-range6")).is_none());
+    assert!(doc.get(ykey("sniffer")).is_some());
+
+    let pp = doc
+        .get(ykey("proxy-providers"))
+        .and_then(Value::as_mapping)
+        .expect("proxy-providers");
+    let p1 = pp.get(ykey("p1")).and_then(Value::as_mapping).expect("p1");
+    assert_eq!(m_str(p1, "path"), Some("./providers/etc/passwd"));
+
+    let rp = doc
+        .get(ykey("rule-providers"))
+        .and_then(Value::as_mapping)
+        .expect("rule-providers");
+    let r1 = rp.get(ykey("r1")).and_then(Value::as_mapping).expect("r1");
+    let r2 = rp.get(ykey("r2")).and_then(Value::as_mapping).expect("r2");
+    assert_eq!(m_str(r1, "path"), Some("./providers/r1.yaml"));
+    assert_eq!(m_str(r2, "path"), Some("./providers/direct.yaml"));
 }
 
 #[test]

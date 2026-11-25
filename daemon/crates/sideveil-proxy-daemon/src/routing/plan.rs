@@ -12,8 +12,9 @@ pub use self::filter::build_ipv6_reject_plan;
 use self::filter::push_filter_chain;
 use self::mangle::push_mangle_chain;
 use super::{
-    CHAIN_FLT, CHAIN_OUT, CHAIN_PRE, FWMARK_MASK_HEX, LEGACY_RULE_PRIORITIES,
-    MIHOMO_BYPASS_MARK_HEX, ROUTE_TABLE, RULE_PRIORITY, TUN_DEVICE, TUN_FWMARK_HEX,
+    CHAIN_FLT, CHAIN_OUT, CHAIN_PRE, FWMARK_MASK_HEX, LEGACY_FWMARK_MASK_HEX,
+    LEGACY_OIF_ROUTE_TABLE, LEGACY_RULE_PRIORITIES, MIHOMO_BYPASS_MARK_HEX, ROUTE_TABLE,
+    RULE_PRIORITY, TUN_DEVICE, TUN_FWMARK_HEX,
 };
 
 /// IPv4 Fake-IP CIDR pool routed explicitly into TUN before LAN/special bypasses.
@@ -40,9 +41,18 @@ pub const BYPASS_CIDRS_V6: &[&str] = &["::1/128", "fc00::/7", "fe80::/10", "ff00
 /// Port `853` (Android Private DNS) is intentionally excluded and actively rejected in `filter OUTPUT`.
 pub const BYPASS_TCP_PORTS: &[&str] = &["22", "2222", "5555"];
 /// Network interfaces excluded from TUN packet marking.
-pub const BYPASS_IFACES: &[&str] = &["lo", "ovnet0", "vgate0", TUN_DEVICE];
+/// Note: `tun+` matches external VPN interfaces (`tun0`, `tun1`, ...) without matching `sideveil-tun0`.
+pub const BYPASS_IFACES: &[&str] = &[
+    "lo",
+    "ovnet0",
+    "vgate0",
+    "tun+",
+    "wg+",
+    "tailscale+",
+    TUN_DEVICE,
+];
 /// Interfaces exempted from `filter OUTPUT` rejection rules.
-pub const FILTER_EXEMPT_IFACES: &[&str] = &["lo", "ovnet0", "vgate0"];
+pub const FILTER_EXEMPT_IFACES: &[&str] = &["lo", "ovnet0", "vgate0", "tun+", "wg+", "tailscale+"];
 
 /// Target IP address family for `ip` and `iptables`/`ip6tables` command synthesis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,12 +123,12 @@ pub(super) fn ipt_best_effort(ipt_bin: &str, args: &[&str]) -> CmdSpec {
     spec
 }
 
-/// Formats the `<mark>/<mask>` specification for TUN-routed packets (`0x00400000/0xfff00000`).
+/// Formats the `<mark>/<mask>` specification for TUN-routed packets (`0x00400000/0x0ff00000`).
 pub fn tun_mark_spec() -> String {
     format!("{TUN_FWMARK_HEX}/{FWMARK_MASK_HEX}")
 }
 
-/// Formats the `<mark>/<mask>` specification for Mihomo outbound bypass sockets (`0x00200000/0xfff00000`).
+/// Formats the `<mark>/<mask>` specification for Mihomo outbound bypass sockets (`0x00200000/0x0ff00000`).
 pub fn bypass_mark_spec() -> String {
     format!("{MIHOMO_BYPASS_MARK_HEX}/{FWMARK_MASK_HEX}")
 }
@@ -140,13 +150,14 @@ fn ip_must(family: IpFamily, tail: &[&str]) -> CmdSpec {
     }
 }
 
-/// Builds `ip [-6] rule del` argument vectors matching both current (`pref 9000`) and
-/// legacy (`pref 15000`) SideVeil policy rules for clean, idempotent teardown.
+/// Builds `ip [-6] rule del` argument vectors matching current (`pref 9000`, `0x0ff00000`),
+/// legacy (`pref 15000`, `0xfff00000`), and residual `oif sideveil-tun0 lookup 2022` rules.
 pub fn build_all_rule_del_args(family: IpFamily) -> Vec<Vec<String>> {
-    let mark = tun_mark_spec();
-    LEGACY_RULE_PRIORITIES
-        .iter()
-        .map(|pref| {
+    let current_mark = tun_mark_spec();
+    let legacy_mark = format!("{TUN_FWMARK_HEX}/{LEGACY_FWMARK_MASK_HEX}");
+    let mut specs = Vec::with_capacity(LEGACY_RULE_PRIORITIES.len() * 2 + 1);
+    for mark in [current_mark, legacy_mark] {
+        for pref in LEGACY_RULE_PRIORITIES {
             let tail = [
                 "rule",
                 "del",
@@ -157,9 +168,21 @@ pub fn build_all_rule_del_args(family: IpFamily) -> Vec<Vec<String>> {
                 "pref",
                 pref,
             ];
-            with_family(family, &tail)
-        })
-        .collect()
+            specs.push(with_family(family, &tail));
+        }
+    }
+    specs.push(with_family(
+        family,
+        &[
+            "rule",
+            "del",
+            "oif",
+            TUN_DEVICE,
+            "lookup",
+            LEGACY_OIF_ROUTE_TABLE,
+        ],
+    ));
+    specs
 }
 
 /// Builds `ip [-6] route flush table 2024` arguments for `family`.
@@ -213,6 +236,7 @@ pub fn build_apply_plan(
     };
     push_mangle_chain(
         &mut cmds,
+        family,
         ipt_bin,
         CHAIN_OUT,
         true,
@@ -224,6 +248,7 @@ pub fn build_apply_plan(
     );
     push_mangle_chain(
         &mut cmds,
+        family,
         ipt_bin,
         CHAIN_PRE,
         false,

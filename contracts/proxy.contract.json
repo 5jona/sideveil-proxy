@@ -15,7 +15,7 @@
         "DEFAULT_OPENCLASH_PORT": { "value": 9090, "type": "u16" },
         "DEFAULT_AUTO_UPDATE_HOURS": { "value": 24, "type": "u32" },
         "DEFAULT_DELAY_TEST_URL": { "value": "http://www.gstatic.com/generate_204", "type": "string" },
-        "DEFAULT_DELAY_TIMEOUT_MS": { "value": 3000, "type": "u32" }
+        "DEFAULT_DELAY_TIMEOUT_MS": { "value": 5000, "type": "u32" }
       }
     },
     "errorCodes": {
@@ -361,7 +361,8 @@
       "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
       "fields": [
         { "name": "checked_at_ms", "type": "u64" },
-        { "name": "items", "type": { "list": { "ref": "DiagnosticCheckItem" } } }
+        { "name": "items", "type": { "list": { "ref": "DiagnosticCheckItem" } } },
+        { "name": "core_log_tail", "type": { "list": "string" }, "optional": true, "skipSerializingIfNone": true }
       ]
     },
     "ProxyAdvancedConfig": {

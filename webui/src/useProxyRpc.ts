@@ -21,12 +21,14 @@ export function useTypedProxyEvent<E extends keyof ProxyEventPayloadMap>(
   usePluginEvent<ProxyEventPayloadMap[E]>(event, handler);
 }
 
+const SINGLE_DELAY_RPC_TIMEOUT_MS = 20_000;
 const LONG_RPC_TIMEOUT_MS = 25_000;
 
 const PROXY_CLIENT_OPTIONS: TypedPluginClientOptions<ProxyRpcMethodMap> = {
   methodTimeouts: {
     [PROXY_METHODS.PROXY_SET_ENABLED]: LONG_RPC_TIMEOUT_MS,
     [PROXY_METHODS.PROXY_SET_ROUTING_MODE]: LONG_RPC_TIMEOUT_MS,
+    [PROXY_METHODS.PROXY_ROLLBACK_NETWORK]: LONG_RPC_TIMEOUT_MS,
     [PROXY_METHODS.PROXY_UPDATE_ADVANCED_CONFIG]: LONG_RPC_TIMEOUT_MS,
     [PROXY_METHODS.PROXY_UPDATE_SMART_TOGGLE]: LONG_RPC_TIMEOUT_MS,
     [PROXY_METHODS.PROXY_EVALUATE_SMART_TOGGLE]: LONG_RPC_TIMEOUT_MS,
@@ -37,6 +39,8 @@ const PROXY_CLIENT_OPTIONS: TypedPluginClientOptions<ProxyRpcMethodMap> = {
     [PROXY_METHODS.SUBSCRIPTION_IMPORT]: LONG_RPC_TIMEOUT_MS,
     [PROXY_METHODS.SUBSCRIPTION_REFRESH]: LONG_RPC_TIMEOUT_MS,
     [PROXY_METHODS.SUBSCRIPTION_SELECT]: LONG_RPC_TIMEOUT_MS,
+    [PROXY_METHODS.SUBSCRIPTION_DELETE]: LONG_RPC_TIMEOUT_MS,
+    [PROXY_METHODS.NODES_TEST_DELAY]: SINGLE_DELAY_RPC_TIMEOUT_MS,
     [PROXY_METHODS.NODES_TEST_GROUP_DELAY]: LONG_RPC_TIMEOUT_MS,
   },
 };
@@ -44,7 +48,7 @@ const PROXY_CLIENT_OPTIONS: TypedPluginClientOptions<ProxyRpcMethodMap> = {
 /**
  * Zero-re-render typed JSON-RPC method invokers backed by {@link useTypedPluginClient} and
  * generated {@link ProxyRpcMethodMap}. Long-running lifecycle, diagnostics, subscription I/O,
- * and group latency probes use a 25s per-method timeout.
+ * and single/group latency probes use extended per-method timeouts.
  */
 export function useProxyRpc() {
   const client = useTypedPluginClient<ProxyRpcMethodMap, ProxyEventPayloadMap>(

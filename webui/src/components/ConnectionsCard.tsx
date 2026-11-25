@@ -1,6 +1,6 @@
 /**
- * Live active Mihomo connections list with instant search filtering, total upload/download
- * summary, manual refresh, and 1-tap close-all action.
+ * Live active Mihomo connections list with instant search filtering, filtered/total counter,
+ * total upload/download summary, manual refresh, and 1-tap close-all action.
  */
 
 import { Badge, Button, Card, cn, EmptyState, Input } from '@gojona/ui';
@@ -13,10 +13,10 @@ function ConnectionRow({ item }: { item: ProxyConnectionItem }) {
   const chainText = item.chains.length > 0 ? [...item.chains].reverse().join(' → ') : 'DIRECT';
 
   return (
-    <li className="flex flex-col gap-1 rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-2">
+    <li className="proxy-conn-item flex flex-col gap-1 rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-2">
       <div className="flex items-start justify-between gap-2">
         <span
-          className="min-w-0 flex-1 break-all font-mono text-[11px] font-semibold leading-snug text-[var(--text-primary)]"
+          className="min-w-0 flex-1 break-words font-mono text-[11px] font-semibold leading-snug text-[var(--text-primary)]"
           title={item.host}
         >
           {item.host}
@@ -63,6 +63,11 @@ export function ConnectionsCard({
 }: ConnectionsCardProps) {
   const items = connections?.connections ?? [];
   const totalCount = connections?.totalCount ?? 0;
+  const countLabel = !running
+    ? '0'
+    : items.length < totalCount
+      ? `${items.length}/${totalCount}`
+      : String(totalCount);
 
   return (
     <Card className="flex flex-col gap-2.5 p-3">
@@ -78,7 +83,7 @@ export function ConnectionsCard({
                 variant={running && totalCount > 0 ? 'accent' : 'neutral'}
                 className="tabular-nums"
               >
-                {running ? totalCount : 0}
+                {countLabel}
               </Badge>
             </div>
             <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--text-secondary)] tabular-nums">

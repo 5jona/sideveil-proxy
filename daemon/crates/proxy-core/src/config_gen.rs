@@ -3,18 +3,24 @@
 //! Preserves subscription `proxies`, `proxy-groups`, `proxy-providers`, `rule-providers`,
 //! and `rules` while enforcing `SideVeil` security and Android dual-stack routing invariants.
 
+mod blocks;
 mod dns;
 #[cfg(test)]
 mod tests;
 
-use serde_yaml_ng::{Mapping, Value};
+use serde_yaml_ng::Value;
 
+use self::blocks::{
+    apply_profile_block, build_sniffer_block, build_tun_block, sanitize_all_provider_paths,
+};
 use self::dns::{
     DEFAULT_DOMESTIC_DOH_NAMESERVERS, DEFAULT_FALLBACK_NAMESERVERS, DEFAULT_PLAIN_NAMESERVERS,
-    apply_dns_block,
+    DEFAULT_PROXY_SERVER_DOH_NAMESERVERS, apply_dns_block,
 };
 use crate::subscription::{SubscriptionError, parse_clash_yaml_mapping};
-use crate::types::{DnsEnhancedMode, ProxyAdvancedConfig, ProxyMode, RoutingMode};
+use crate::types::{
+    AppRoutingConfig, AppRoutingMode, DnsEnhancedMode, ProxyAdvancedConfig, ProxyMode, RoutingMode,
+};
 
 /// Conflicting listener and external UI keys stripped from subscription root mappings.
 const CONFLICTING_ROOT_KEYS: &[&str] = &[
@@ -68,6 +74,24 @@ pub struct RuntimeConfigOptions {
     pub routing_mark: u32,
 }
 
+/// Returns `true` when per-application split-tunneling (`Bypass` or `Allowlist`) has active packages.
+pub fn is_split_tunnel_active(app_routing: &AppRoutingConfig) -> bool {
+    app_routing.mode != AppRoutingMode::Off && !app_routing.packages.is_empty()
+}
+
+/// Computes the effective DNS enhanced mode, automatically switching to `redir-host` when
+/// per-application split-tunneling is active so bypassed/non-allowlisted UIDs receive real IPs.
+pub fn effective_dns_enhanced_mode(
+    cfg: &ProxyAdvancedConfig,
+    app_routing: &AppRoutingConfig,
+) -> DnsEnhancedMode {
+    if is_split_tunnel_active(app_routing) {
+        DnsEnhancedMode::RedirHost
+    } else {
+        cfg.dns_enhanced_mode
+    }
+}
+
 /// Extensible Mihomo config synthesis policy and dual-stack DNS/TUN tuning options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProxySynthesisOptions {
@@ -93,8 +117,10 @@ pub struct ProxySynthesisOptions {
     pub fake_ip_range: String,
     /// Fake-IP IPv6 CIDR pool (`"fc00::/18"` by default).
     pub fake_ip_range6: String,
-    /// Plain bootstrap/proxy-server nameservers (`223.5.5.5`, `119.29.29.29`).
+    /// Plain bootstrap nameservers (`223.5.5.5`, `119.29.29.29`) for DoH/DoT hostnames.
     pub default_nameservers: Vec<String>,
+    /// Encrypted IP-DoH resolvers used for `proxy-server-nameserver` when needed.
+    pub proxy_server_nameservers: Vec<String>,
     /// Domestic DoH resolvers used for `nameserver` and `geosite:cn,private`.
     pub domestic_doh_nameservers: Vec<String>,
     /// Remote DoH fallback resolvers (`1.1.1.1`, `8.8.8.8`).
@@ -119,6 +145,10 @@ impl Default for ProxySynthesisOptions {
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect(),
+            proxy_server_nameservers: DEFAULT_PROXY_SERVER_DOH_NAMESERVERS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
             domestic_doh_nameservers: DEFAULT_DOMESTIC_DOH_NAMESERVERS
                 .iter()
                 .map(|s| (*s).to_owned())
@@ -134,14 +164,25 @@ impl Default for ProxySynthesisOptions {
 impl ProxySynthesisOptions {
     /// Builds synthesis options from persisted [`ProxyAdvancedConfig`].
     pub fn from_advanced(cfg: &ProxyAdvancedConfig) -> Self {
+        Self::from_settings(cfg, &AppRoutingConfig::default())
+    }
+
+    /// Builds synthesis options from persisted [`ProxyAdvancedConfig`] and [`AppRoutingConfig`],
+    /// automatically enforcing `redir-host` + domain sniffer when per-app split-tunneling is active.
+    pub fn from_settings(cfg: &ProxyAdvancedConfig, app_routing: &AppRoutingConfig) -> Self {
+        let split_active = is_split_tunnel_active(app_routing);
         Self {
             log_level: cfg.log_level.as_mihomo_str().to_owned(),
             ipv6: cfg.ipv6,
             unified_delay: cfg.unified_delay,
             tcp_concurrent: cfg.tcp_concurrent,
             allow_lan: cfg.allow_lan,
-            sniff_enabled: cfg.sniff_enabled,
-            dns_enhanced_mode: cfg.dns_enhanced_mode,
+            sniff_enabled: if split_active {
+                true
+            } else {
+                cfg.sniff_enabled
+            },
+            dns_enhanced_mode: effective_dns_enhanced_mode(cfg, app_routing),
             tun_stack: cfg.tun_stack.as_mihomo_str().to_owned(),
             ..Self::default()
         }
@@ -180,6 +221,7 @@ pub fn synthesize_mihomo_config_with_options(
     for key in CONFLICTING_ROOT_KEYS {
         root.remove(ykey(key));
     }
+    sanitize_all_provider_paths(&mut root);
 
     root.insert(ykey("mixed-port"), Value::Number(opts.mixed_port.into()));
     root.insert(ykey("allow-lan"), Value::Bool(synthesis.allow_lan));
@@ -224,91 +266,4 @@ pub fn synthesize_mihomo_config_with_options(
 
     let out = serde_yaml_ng::to_string(&Value::Mapping(root))?;
     Ok(out)
-}
-
-fn apply_profile_block(root: &mut Mapping) {
-    let profile_key = ykey("profile");
-    let mut profile = root
-        .get(&profile_key)
-        .and_then(Value::as_mapping)
-        .cloned()
-        .unwrap_or_default();
-    profile.insert(ykey("store-selected"), Value::Bool(true));
-    profile.insert(ykey("store-fake-ip"), Value::Bool(true));
-    root.insert(profile_key, Value::Mapping(profile));
-}
-
-fn build_sniffer_block() -> Value {
-    let mut sniffer = Mapping::new();
-    sniffer.insert(ykey("enable"), Value::Bool(true));
-    sniffer.insert(ykey("force-dns-mapping"), Value::Bool(true));
-    sniffer.insert(ykey("parse-pure-ip"), Value::Bool(true));
-
-    let mut protocols = Mapping::new();
-
-    let mut tls = Mapping::new();
-    tls.insert(
-        ykey("ports"),
-        Value::Sequence(vec![
-            Value::Number(443u16.into()),
-            Value::Number(8443u16.into()),
-            Value::Number(5228u16.into()),
-            Value::Number(5229u16.into()),
-            Value::Number(5230u16.into()),
-        ]),
-    );
-    tls.insert(ykey("override-destination"), Value::Bool(true));
-    protocols.insert(ykey("TLS"), Value::Mapping(tls));
-
-    let mut http = Mapping::new();
-    http.insert(
-        ykey("ports"),
-        Value::Sequence(vec![Value::Number(80u16.into()), ystr("8080-8880")]),
-    );
-    http.insert(ykey("override-destination"), Value::Bool(true));
-    protocols.insert(ykey("HTTP"), Value::Mapping(http));
-
-    let mut quic = Mapping::new();
-    quic.insert(
-        ykey("ports"),
-        Value::Sequence(vec![
-            Value::Number(443u16.into()),
-            Value::Number(8443u16.into()),
-        ]),
-    );
-    quic.insert(ykey("override-destination"), Value::Bool(true));
-    protocols.insert(ykey("QUIC"), Value::Mapping(quic));
-
-    sniffer.insert(ykey("sniff"), Value::Mapping(protocols));
-    sniffer.insert(
-        ykey("skip-domain"),
-        ystr_seq(&["Mijia Cloud", "+.push.apple.com"]),
-    );
-    Value::Mapping(sniffer)
-}
-
-fn build_tun_block(opts: &RuntimeConfigOptions, synthesis: &ProxySynthesisOptions) -> Value {
-    let mut tun = Mapping::new();
-    tun.insert(
-        ykey("enable"),
-        Value::Bool(opts.routing_mode == RoutingMode::Tun),
-    );
-    tun.insert(ykey("device"), ystr(&opts.tun_device));
-    tun.insert(ykey("stack"), ystr(&synthesis.tun_stack));
-    tun.insert(ykey("mtu"), Value::Number(DEFAULT_TUN_MTU.into()));
-    tun.insert(
-        ykey("inet4-address"),
-        ystr_seq(&[DEFAULT_TUN_INET4_ADDRESS]),
-    );
-    if synthesis.ipv6 {
-        tun.insert(
-            ykey("inet6-address"),
-            ystr_seq(&[DEFAULT_TUN_INET6_ADDRESS]),
-        );
-    }
-    tun.insert(ykey("auto-route"), Value::Bool(false));
-    tun.insert(ykey("auto-detect-interface"), Value::Bool(true));
-    tun.insert(ykey("strict-route"), Value::Bool(false));
-    tun.insert(ykey("dns-hijack"), ystr_seq(&["any:53", "tcp://any:53"]));
-    Value::Mapping(tun)
 }

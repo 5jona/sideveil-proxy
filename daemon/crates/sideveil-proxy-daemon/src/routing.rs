@@ -6,7 +6,8 @@
 //! - Uses policy priority `9000` ahead of Android `netd` `pref 13000`/`14000` rules so
 //!   `Network.bindSocket()` apps (Cronet / GMS / Play Store) route cleanly into `sideveil-tun0`.
 //! - Uses high-bit fwmarks (`0x0040_0000` TUN, `0x0020_0000` mihomo outbound bypass) with mask
-//!   `0xfff0_0000`, never touching Android `netd`'s low 20 bits (`0x000fffff`).
+//!   `0x0ff0_0000`, never touching Android `netd`'s low 20 bits (`0x000fffff`) or ColorOS
+//!   `wakeupctrl`'s high bits (`0xf000_0000`, e.g. `0x8000_0000`).
 //! - Uses dedicated custom chains (`SIDEVEIL_PROXY_OUT`, `SIDEVEIL_PROXY_PRE`, `SIDEVEIL_PROXY_FLT`)
 //!   and passes `-w 5` to every `iptables`/`ip6tables` call to avoid `netd` xtables lock races.
 //! - `rollback_tun_routing()` matches exact fwmark + table + priority (9000 & legacy 15000) and
@@ -35,14 +36,19 @@ use self::plan::{
 pub const TUN_DEVICE: &str = "sideveil-tun0";
 /// Dedicated Linux policy routing table ID isolated from Android `netd`.
 pub const ROUTE_TABLE: &str = "2024";
+/// Residual Mihomo `auto-route` table ID cleaned up for `oif sideveil-tun0` rules during rollback.
+pub const LEGACY_OIF_ROUTE_TABLE: &str = "2022";
 /// `ip rule` preference priority beating Android `netd` `pref 13000`/`14000` rules.
 pub const RULE_PRIORITY: &str = "9000";
 /// Both active (`9000`) and legacy (`15000`) rule priorities cleaned up on teardown.
 pub const LEGACY_RULE_PRIORITIES: &[&str] = &["9000", "15000"];
 /// High-bit fwmark value tagging packets routed into [`TUN_DEVICE`].
 pub const TUN_FWMARK_HEX: &str = "0x00400000";
-/// High-bit fwmark mask preserving Android `netd`'s low 20 bits (`0x000fffff`).
-pub const FWMARK_MASK_HEX: &str = "0xfff00000";
+/// Narrowed fwmark mask preserving Android `netd`'s low 20 bits (`0x000fffff`) and
+/// OEM/ColorOS `wakeupctrl` top bits (`0xf0000000`, e.g. `0x80000000`).
+pub const FWMARK_MASK_HEX: &str = "0x0ff00000";
+/// Legacy fwmark mask retained solely for idempotent rollback across daemon upgrades.
+pub const LEGACY_FWMARK_MASK_HEX: &str = "0xfff00000";
 /// Outbound socket fwmark applied by Mihomo (and direct recovery fetches) to bypass TUN routing.
 pub const MIHOMO_BYPASS_MARK: u32 = 0x0020_0000;
 /// Hex string representation of [`MIHOMO_BYPASS_MARK`] for `iptables` matching.

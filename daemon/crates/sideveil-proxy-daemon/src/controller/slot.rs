@@ -11,6 +11,7 @@ use super::error::{ControllerError, ControllerResult};
 use crate::mihomo_api::MihomoApiClient;
 use crate::mihomo_proc::ManagedMihomo;
 use crate::routing::RoutingApplyConfig;
+use crate::smart_toggle::ActiveNetworkFingerprint;
 
 /// Mutable in-memory runtime slot guarded by [`super::ProxyController::inner`].
 #[derive(Debug)]
@@ -26,6 +27,7 @@ pub(super) struct RuntimeSlot {
     pub(super) fallback_active: bool,
     pub(super) smart_state: SmartToggleRuntimeState,
     pub(super) last_network_context: Option<NetworkContextSnapshot>,
+    pub(super) last_active_network: Option<ActiveNetworkFingerprint>,
     pub(super) manual_override: bool,
     pub(super) last_traffic_sample: Option<(Instant, u64, u64)>,
 }
@@ -44,6 +46,7 @@ impl RuntimeSlot {
             fallback_active: false,
             smart_state: SmartToggleRuntimeState::default(),
             last_network_context: None,
+            last_active_network: None,
             manual_override: false,
             last_traffic_sample: None,
         }

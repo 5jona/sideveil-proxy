@@ -1,6 +1,7 @@
 /**
  * SideVeil Proxy drawer application shell providing theme synchronization, toast notifications,
- * bridge transport, and 4-tab navigation (`nodes`, `activity`, `subscriptions`, `settings`).
+ * bridge transport, sticky 4-tab navigation (`nodes`, `activity`, `subscriptions`, `settings`),
+ * and cross-tab diagnostic repair actions.
  */
 
 import type { BridgeOptions } from '@gojona/bridge';
@@ -23,12 +24,13 @@ import {
   ToastProvider,
 } from '@gojona/ui';
 import { Activity, Globe, Network, Rss, Settings2, X } from 'lucide-react';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { ActivityTab } from './components/ActivityTab.tsx';
 import { NodesTab } from './components/NodesTab.tsx';
 import { SettingsTab } from './components/SettingsTab.tsx';
 import { StatusBarCard } from './components/StatusBarCard.tsx';
 import { SubscriptionsTab } from './components/SubscriptionsTab.tsx';
+import type { DiagnosticQuickAction, DiagnosticsContext } from './diagnosticsHelpers.ts';
 import { PROXY_PLUGIN_MANIFEST } from './manifest.ts';
 import { createMockProxyHandlers } from './mockProxyBridge.ts';
 import { useProxyController } from './useProxyController.ts';
@@ -42,6 +44,42 @@ function ProxyWorkbench() {
   const backendState = usePluginBackendState();
   const ctrl = useProxyController(isNativeHost, backendState);
   const backendOnline = !isNativeHost || backendState === 'online';
+
+  const diagnosticsContext = useMemo<DiagnosticsContext>(
+    () => ({
+      status: ctrl.status,
+      smartState: ctrl.settings.smartState,
+      activeSubscription: ctrl.activeSubscription,
+      activeGroupName: ctrl.activeGroup?.name ?? null,
+      effectiveChain: ctrl.effectiveChain,
+    }),
+    [
+      ctrl.activeGroup?.name,
+      ctrl.activeSubscription,
+      ctrl.effectiveChain,
+      ctrl.settings.smartState,
+      ctrl.status,
+    ],
+  );
+
+  const handleDiagnosticAction = useCallback(
+    (action: DiagnosticQuickAction) => {
+      if (action === 'start_proxy') {
+        ctrl.handleStartProxy();
+      } else if (action === 'switch_rule_mode') {
+        ctrl.handleChangeProxyMode('rule');
+      } else if (action === 'go_nodes') {
+        ctrl.handleChangeTab('nodes');
+      } else if (action === 'go_subscriptions') {
+        ctrl.handleChangeTab('subscriptions');
+      } else if (action === 'retry_tun') {
+        ctrl.handleRetryTun();
+      } else if (action === 'rollback_network') {
+        ctrl.handleRollbackNetwork();
+      }
+    },
+    [ctrl],
+  );
 
   return (
     <div
@@ -84,7 +122,9 @@ function ProxyWorkbench() {
           <div className="shrink-0">
             <StatusBarCard
               status={ctrl.status}
+              smartState={ctrl.settings.smartState}
               activeSubscriptionName={ctrl.activeSubscriptionName}
+              subscriptionAlert={ctrl.subscriptionAlert}
               hasSubscription={ctrl.hasSubscription}
               busy={ctrl.busy}
               traffic={ctrl.traffic}
@@ -94,6 +134,9 @@ function ProxyWorkbench() {
               savingAppRouting={ctrl.savingAppRouting}
               onToggleEnabled={ctrl.handleToggleEnabled}
               onChangeProxyMode={ctrl.handleChangeProxyMode}
+              onRetryTun={ctrl.handleRetryTun}
+              onOpenDiagnostics={ctrl.handleOpenDiagnostics}
+              onGoToSubscriptions={() => ctrl.handleChangeTab('subscriptions')}
               onCloseConnections={ctrl.handleCloseConnections}
               onToggleAppPackage={ctrl.handleToggleAppPackage}
             />
@@ -105,7 +148,10 @@ function ProxyWorkbench() {
             onValueChange={ctrl.handleChangeTab}
             tabOrder={PROXY_TAB_ORDER}
           >
-            <TabsList className="shrink-0" aria-label="代理控制功能页签">
+            <TabsList
+              className="sticky top-0 z-10 shrink-0 backdrop-blur-md"
+              aria-label="代理控制功能页签"
+            >
               <TabsTrigger value="nodes" className="gap-1 px-2">
                 <Network className="size-3.5" />
                 <span>节点</span>
@@ -142,6 +188,7 @@ function ProxyWorkbench() {
                 onSelectNode={ctrl.handleSelectNode}
                 onTestNodeDelay={ctrl.handleTestNodeDelay}
                 onTestGroupDelay={ctrl.handleTestGroupDelay}
+                onChangeProxyMode={ctrl.handleChangeProxyMode}
                 onGoToImport={ctrl.handleGoToImport}
                 onStartProxy={ctrl.handleStartProxy}
               />
@@ -152,11 +199,13 @@ function ProxyWorkbench() {
                 running={ctrl.status.running}
                 diagnostics={ctrl.diagnostics}
                 runningDiagnostics={ctrl.runningDiagnostics}
+                diagnosticsContext={diagnosticsContext}
                 connections={ctrl.connections}
                 connectionsLoading={ctrl.connectionsLoading}
                 connectionSearch={ctrl.connectionSearch}
                 closingConnections={ctrl.closingConnections}
                 onRunDiagnostics={ctrl.handleRunDiagnostics}
+                onDiagnosticAction={handleDiagnosticAction}
                 onChangeConnectionSearch={ctrl.setConnectionSearch}
                 onRefreshConnections={ctrl.handleRefreshConnections}
                 onCloseConnections={ctrl.handleCloseConnections}
@@ -170,6 +219,8 @@ function ProxyWorkbench() {
                 autoUpdateHours={ctrl.status.autoUpdateHours}
                 refreshingId={ctrl.refreshingSubId}
                 updatingId={ctrl.updatingSubId}
+                selectingId={ctrl.selectingSubId}
+                deletingId={ctrl.deletingSubId}
                 importing={ctrl.importingSub}
                 openImportSignal={ctrl.openImportSignal}
                 onImportSubscription={ctrl.handleImportSubscription}
@@ -185,12 +236,14 @@ function ProxyWorkbench() {
               <SettingsTab
                 status={ctrl.status}
                 settings={ctrl.settings}
+                foregroundPackage={ctrl.foregroundPackage}
                 busy={ctrl.busy}
                 savingAdvanced={ctrl.savingAdvanced}
                 savingSmartToggle={ctrl.savingSmartToggle}
                 savingAppRouting={ctrl.savingAppRouting}
                 evaluatingSmart={ctrl.evaluatingSmart}
                 onChangeRoutingMode={ctrl.handleChangeRoutingMode}
+                onRetryTun={ctrl.handleRetryTun}
                 onUpdateAdvancedConfig={ctrl.handleUpdateAdvancedConfig}
                 onUpdateSmartToggle={ctrl.handleUpdateSmartToggle}
                 onEvaluateSmartToggle={ctrl.handleEvaluateSmartToggle}
