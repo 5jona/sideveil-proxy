@@ -7,10 +7,15 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DAEMON_DIR="${SCRIPT_DIR}/daemon"
-WEBUI_DIR="${SCRIPT_DIR}/webui"
-BIN_DIR="${SCRIPT_DIR}/bin"
-OUTPUT_DIR="${SCRIPT_DIR}/out"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+MODULE_DIR="${ROOT_DIR}/module"
+STAGE_DIR="${ROOT_DIR}/out/stage"
+DAEMON_DIR="${ROOT_DIR}/daemon"
+WEBUI_DIR="${ROOT_DIR}/webui"
+BIN_DIR="${STAGE_DIR}/bin"
+GEODATA_DIR="${STAGE_DIR}/geodata"
+PLUGIN_WEB_DIR="${STAGE_DIR}/plugin/web"
+OUTPUT_DIR="${ROOT_DIR}/out"
 PACKAGE_NAME="sideveil-proxy.zip"
 
 run_in_env() {
@@ -24,7 +29,7 @@ run_in_env() {
 echo "[*] Checking Rust daemon workspace..."
 if command -v mise >/dev/null 2>&1; then
     (
-        cd "${SCRIPT_DIR}"
+        cd "${ROOT_DIR}"
         mise run daemon:check
     )
 else
@@ -47,7 +52,7 @@ cp "${DAEMON_DIR}/target/aarch64-linux-android/release/sideveil-proxy-daemon" "$
 chmod 0755 "${BIN_DIR}/sideveil-proxy-daemon"
 
 echo "[*] Ensuring Mihomo binary is ready..."
-"${SCRIPT_DIR}/scripts/fetch-mihomo.sh"
+"${SCRIPT_DIR}/fetch-mihomo.sh"
 
 echo "[*] Checking and building WebUI bundle..."
 (
@@ -57,14 +62,14 @@ echo "[*] Checking and building WebUI bundle..."
 
 # Validate essential artifacts before packaging
 for required in \
-    "${SCRIPT_DIR}/module.prop" \
-    "${SCRIPT_DIR}/customize.sh" \
-    "${SCRIPT_DIR}/service.sh" \
-    "${SCRIPT_DIR}/uninstall.sh" \
+    "${MODULE_DIR}/module.prop" \
+    "${MODULE_DIR}/customize.sh" \
+    "${MODULE_DIR}/service.sh" \
+    "${MODULE_DIR}/uninstall.sh" \
+    "${MODULE_DIR}/plugin/manifest.json" \
     "${BIN_DIR}/sideveil-proxy-daemon" \
     "${BIN_DIR}/mihomo" \
-    "${SCRIPT_DIR}/plugin/manifest.json" \
-    "${SCRIPT_DIR}/plugin/web/index.html"; do
+    "${PLUGIN_WEB_DIR}/index.html"; do
     if [ ! -f "${required}" ]; then
         echo "[!] Error: Required artifact missing at ${required}" >&2
         exit 1
@@ -76,23 +81,24 @@ rm -f "${OUTPUT_DIR}/${PACKAGE_NAME}"
 
 echo "[*] Packaging KernelSU archive -> ${OUTPUT_DIR}/${PACKAGE_NAME}..."
 
-python3 - "${SCRIPT_DIR}" "${OUTPUT_DIR}/${PACKAGE_NAME}" <<'EOF'
+python3 - "${MODULE_DIR}" "${STAGE_DIR}" "${OUTPUT_DIR}/${PACKAGE_NAME}" <<'EOF'
 import os
 import stat
 import sys
 import zipfile
 
-script_dir = sys.argv[1]
-output_zip = sys.argv[2]
+module_dir = sys.argv[1]
+stage_dir = sys.argv[2]
+output_zip = sys.argv[3]
 
 explicit_files = [
-    ("module.prop", 0o644),
-    ("customize.sh", 0o755),
-    ("service.sh", 0o755),
-    ("uninstall.sh", 0o755),
-    ("bin/sideveil-proxy-daemon", 0o755),
-    ("bin/mihomo", 0o755),
-    ("plugin/manifest.json", 0o644),
+    (os.path.join(module_dir, "module.prop"), "module.prop", 0o644),
+    (os.path.join(module_dir, "customize.sh"), "customize.sh", 0o755),
+    (os.path.join(module_dir, "service.sh"), "service.sh", 0o755),
+    (os.path.join(module_dir, "uninstall.sh"), "uninstall.sh", 0o755),
+    (os.path.join(module_dir, "plugin/manifest.json"), "plugin/manifest.json", 0o644),
+    (os.path.join(stage_dir, "bin/sideveil-proxy-daemon"), "bin/sideveil-proxy-daemon", 0o755),
+    (os.path.join(stage_dir, "bin/mihomo"), "bin/mihomo", 0o755),
 ]
 
 def write_file(zf, src_path, arcname, mode):
@@ -104,13 +110,12 @@ def write_file(zf, src_path, arcname, mode):
     zf.writestr(info, data)
 
 with zipfile.ZipFile(output_zip, "w", zipfile.ZIP_DEFLATED) as zf:
-    for rel_path, mode in explicit_files:
-        full_path = os.path.join(script_dir, rel_path)
-        if not os.path.isfile(full_path):
-            raise FileNotFoundError(f"Missing file: {full_path}")
-        write_file(zf, full_path, rel_path, mode)
+    for src_path, arcname, mode in explicit_files:
+        if not os.path.isfile(src_path):
+            raise FileNotFoundError(f"Missing file: {src_path}")
+        write_file(zf, src_path, arcname, mode)
 
-    plugin_web = os.path.join(script_dir, "plugin", "web")
+    plugin_web = os.path.join(stage_dir, "plugin", "web")
     if not os.path.isdir(plugin_web):
         raise FileNotFoundError(f"Missing WebUI directory: {plugin_web}")
     for root, dirs, files in os.walk(plugin_web):
@@ -119,10 +124,10 @@ with zipfile.ZipFile(output_zip, "w", zipfile.ZIP_DEFLATED) as zf:
             if fname.startswith(".") or fname.endswith((".tmp", ".swp", "~")):
                 continue
             full_path = os.path.join(root, fname)
-            arcname = os.path.relpath(full_path, script_dir).replace(os.sep, "/")
-            write_file(zf, full_path, arcname, 0o644)
+            rel = os.path.relpath(full_path, stage_dir).replace(os.sep, "/")
+            write_file(zf, full_path, rel, 0o644)
 
-    geodata_dir = os.path.join(script_dir, "geodata")
+    geodata_dir = os.path.join(stage_dir, "geodata")
     if os.path.isdir(geodata_dir):
         for fname in sorted(os.listdir(geodata_dir)):
             if fname.startswith(".") or fname.endswith((".tmp", ".swp", "~")):

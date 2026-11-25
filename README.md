@@ -13,32 +13,29 @@ SideVeil Proxy is an official proxy plugin and KernelSU module for [SideVeil](ht
 
 ## Directory Structure
 
-For detailed process topology, Android 16+ dual-stack TUN routing, IPC contracts, and WebUI architecture, see [ARCHITECTURE.md](ARCHITECTURE.md).
+For detailed process topology, Android 16+ dual-stack TUN routing, IPC contracts, and WebUI architecture, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ```
 sideveil-proxy/
 ├── .github/workflows/        # Standalone CI and tagged release workflows
 ├── AGENTS.md                 # Agent guidelines and architectural invariants
-├── ARCHITECTURE.md           # System navigation map, routing matrix, and IPC contracts
-├── CHANGELOG.md              # Release history
 ├── LICENSE                   # GNU General Public License v3.0
-├── build.sh                  # KernelSU module package builder
 ├── contracts/                # Contract-first IDL, JSON Schema, and golden fixtures
-├── customize.sh              # KernelSU installer script
 ├── daemon/                   # Rust proxy supervisor workspace
 │   ├── crates/proxy-core/
 │   └── crates/sideveil-proxy-daemon/
+├── docs/
+│   ├── ARCHITECTURE.md       # System navigation map, routing matrix, and IPC contracts
+│   └── CHANGELOG.md          # Release history
 ├── mise.toml                 # Mise task configuration
-├── module.prop               # KernelSU module metadata
-├── plugin/
-│   ├── manifest.json         # SideVeil plugin manifest
-│   └── web/                  # WebUI compiled distribution output
-├── reload.sh                 # Hot-reload development deployment script
+├── module/                   # KernelSU module static files (module.prop, *.sh, plugin/manifest.json)
+├── out/                      # Gitignored cache (out/cache/), staging (out/stage/) & ZIPs
 ├── scripts/
 │   ├── aarch64-android-linker.sh # Clang linker wrapper for NDK
-│   └── fetch-mihomo.sh       # Fetch and extract Mihomo arm64 release
-├── service.sh                # Late-start boot supervisor script
-├── uninstall.sh              # KernelSU removal and routing teardown
+│   ├── build.sh              # KernelSU module package builder
+│   ├── bump-version.mjs      # Cross-stack version sync & validation
+│   ├── fetch-mihomo.sh       # Fetch and verify Mihomo arm64 release & GeoData
+│   └── reload.sh             # Hot-reload development deployment script
 └── webui/                    # React 19 + Vite WebUI frontend source
 ```
 
@@ -66,7 +63,7 @@ All WebUI dependencies (`@gojona/bridge`, `@gojona/config`, `@gojona/sideveil-sd
 
 3. **Build KernelSU Flashable Zip**:
    ```bash
-   bash build.sh
+   bash scripts/build.sh
    # Or via mise
    mise run build
    ```
@@ -98,13 +95,13 @@ To deploy changes directly to an active device over Strata container SSH, ADB se
 
 ```bash
 # Full deploy (daemon + WebUI)
-bash reload.sh --ssh root@device-ip
+bash scripts/reload.sh --ssh root@device-ip
 
 # Frontend WebUI only
-bash reload.sh --ssh root@device-ip --webui-only
+bash scripts/reload.sh --ssh root@device-ip --webui-only
 
 # Rust daemon only
-bash reload.sh --ssh root@device-ip --daemon-only
+bash scripts/reload.sh --ssh root@device-ip --daemon-only
 ```
 
 ## License

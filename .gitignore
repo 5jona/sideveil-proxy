@@ -1,8 +1,5 @@
-# Build and packaging outputs
+# Build, cache, staging, and packaging outputs
 out/
-cache/
-bin/
-geodata/
 *.zip
 *.tar.gz
 
@@ -14,7 +11,6 @@ daemon/.cargo/config.toml
 # WebUI dependencies and build outputs
 webui/node_modules/
 webui/dist/
-plugin/web/
 
 # Editor and OS files
 *.tmp

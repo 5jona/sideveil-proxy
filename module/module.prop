@@ -4,3 +4,4 @@ version=v0.2.0
 versionCode=200
 author=pochita
 description=ClashMeta (Mihomo) proxy plugin for SideVeil with safe TUN routing and automatic rollback.
+updateJson=https://github.com/5jona/sideveil-proxy/releases/latest/download/update.json
