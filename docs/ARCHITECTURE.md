@@ -32,13 +32,13 @@
 
 | File / Directory | Primary Responsibility |
 | --- | --- |
-| `plugin/manifest.json`, `webui/src/manifest.ts` | Dual-mirrored plugin descriptor (`id: sideveil.proxy`, `backend: uds-native`, `capabilities: ["haptics", "toast", "clipboard", "network-context"]`, `widthDp: 344`). Verified identical by `webui/test/contracts.test.mjs`. |
+| `module/plugin/manifest.json`, `webui/src/manifest.ts` | Dual-mirrored plugin descriptor (`id: sideveil.proxy`, `backend: uds-native`, `capabilities: ["haptics", "toast", "clipboard", "network-context"]`, `widthDp: 344`). Verified identical by `webui/test/contracts.test.mjs`. |
 | `webui/src/ProxyPluginApp.tsx` | Drawer root provider stack (`ThemeProvider`, `ToastProvider`, `SideVeilPluginProvider`) and 4-tab swipeable shell (`nodes`, `activity`, `subscriptions`, `settings`). |
 | `webui/src/types.ts`, `webui/src/useProxyRpc.ts` | Generated TypeScript RPC contracts mirroring `proxy-core` and zero-re-render `useTypedPluginClient` invokers. |
 | `webui/src/useProxyController.ts`, `useProxyNodeActions.ts`, `useProxyTelemetry.ts`, `nodeState.ts` | Drawer controller state, event subscriptions, live traffic/connection polling, and immutable in-place node/delay patching. |
 | `webui/src/components/{StatusBarCard,NodesTab,NodeRowCard,ActivityTab,ConnectionsCard,DiagnosticsCard,SubscriptionsTab,SettingsTab,AppRoutingCard}.tsx` | Compact 344dp `native-glass` presentation components (Simplified Chinese `zh-CN` UI copy). |
-| `service.sh`, `customize.sh`, `uninstall.sh`, `geodata/` | Boot supervisor (root cgroup, rotating stderr log, crash rollback), KSU upgrade asset cleanup, bundled `country.mmdb`/`geosite.dat`, and full teardown. |
-| `build.sh`, `reload.sh`, `scripts/{fetch-mihomo,aarch64-android-linker}.sh`, `mise.toml` | Quality gates, NDK cross-compile, version-cached Mihomo fetch, module zip packaging, and SSH/ADB hot-reload. |
+| `module/{module.prop,service.sh,customize.sh,uninstall.sh}`, `out/stage/geodata/` | Module metadata, boot supervisor (root cgroup, rotating stderr log, crash rollback), KSU upgrade asset cleanup, bundled `country.mmdb`/`geosite.dat`, and full teardown. |
+| `scripts/{build,reload,fetch-mihomo,aarch64-android-linker}.sh`, `mise.toml` | Quality gates, NDK cross-compile, version-cached Mihomo fetch (`out/cache/`), module zip packaging (`out/`), and SSH/ADB hot-reload. |
 
 ## 2. Process Topology & Supervision
 
@@ -175,15 +175,15 @@ flowchart LR
 mise run check
 
 # 2. Build flashable KernelSU zip (runs daemon:check, NDK build, Mihomo fetch, webui check)
-bash build.sh
+bash scripts/build.sh
 
 # 3. Hot-reload onto an active Android device (SSH, ADB serial, or on-device local)
-bash reload.sh --ssh <host> [--webui-only | --daemon-only] [--skip-build]
-bash reload.sh --adb <serial> [--webui-only | --daemon-only] [--skip-build]
+bash scripts/reload.sh --ssh <host> [--webui-only | --daemon-only] [--skip-build]
+bash scripts/reload.sh --adb <serial> [--webui-only | --daemon-only] [--skip-build]
 ```
 
 - **Quality Gate (`mise run check`)**:
   - `mise run daemon:check`: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
-  - `mise run webui:check`: `pnpm lint` (Biome), `pnpm typecheck` (`tsc --noEmit`), `pnpm build` (Vite -> `plugin/web/`), `pnpm test` (`node --test`).
-- **KernelSU Packaging (`bash build.sh` / `mise run build`)**: Runs `daemon:check`, cross-compiles `sideveil-proxy-daemon` for `aarch64-linux-android`, fetches version-pinned `bin/mihomo` (`cache/mihomo-${MIHOMO_VERSION}-android-arm64-v8`), runs `pnpm check`, and packages `out/sideveil-proxy.zip`.
-- **On-Device Hot-Reload (`bash reload.sh`)**: Supports `--ssh <target>`, `--adb <serial>` (isolated SSH forward with `su` fallback), and `--local`, plus `--webui-only`, `--daemon-only`, and `--skip-build`; uses `mise exec --` for local builds when available and restarts `service.sh --now` inside the root cgroup.
+  - `mise run webui:check`: `pnpm lint` (Biome), `pnpm typecheck` (`tsc --noEmit`), `pnpm build` (Vite -> `out/stage/plugin/web/`), `pnpm test` (`node --test`).
+- **KernelSU Packaging (`bash scripts/build.sh` / `mise run build`)**: Runs `daemon:check`, cross-compiles `sideveil-proxy-daemon` for `aarch64-linux-android`, fetches version-pinned `out/stage/bin/mihomo` (`out/cache/mihomo-${MIHOMO_VERSION}-android-arm64-v8`), runs `pnpm check`, and packages `out/sideveil-proxy.zip`.
+- **On-Device Hot-Reload (`bash scripts/reload.sh`)**: Supports `--ssh <target>`, `--adb <serial>` (isolated SSH forward with `su` fallback), and `--local`, plus `--webui-only`, `--daemon-only`, and `--skip-build`; uses `mise exec --` for local builds when available and restarts `service.sh --now` inside the root cgroup.

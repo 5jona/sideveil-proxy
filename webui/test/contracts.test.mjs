@@ -199,10 +199,10 @@ test('mockProxyBridge live outputs conform to generated JSON Schema for all 26 R
 
 test('PLUGIN_ID and version stay aligned across contracts, manifests, module.prop, webui, and Rust', () => {
   const pluginManifest = JSON.parse(
-    fs.readFileSync(path.join(REPO_ROOT, 'plugin/manifest.json'), 'utf8'),
+    fs.readFileSync(path.join(REPO_ROOT, 'module/plugin/manifest.json'), 'utf8'),
   );
   const webuiPkg = JSON.parse(fs.readFileSync(path.join(WEBUI_ROOT, 'package.json'), 'utf8'));
-  const moduleProp = fs.readFileSync(path.join(REPO_ROOT, 'module.prop'), 'utf8');
+  const moduleProp = fs.readFileSync(path.join(REPO_ROOT, 'module/module.prop'), 'utf8');
   const cargoToml = fs.readFileSync(path.join(REPO_ROOT, 'daemon/Cargo.toml'), 'utf8');
   const rustConsts = fs.readFileSync(
     path.join(REPO_ROOT, 'daemon/crates/proxy-core/src/generated/constants.rs'),

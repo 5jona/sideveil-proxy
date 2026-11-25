@@ -7,6 +7,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+MODULE_DIR="${ROOT_DIR}/module"
+STAGE_OUT_DIR="${ROOT_DIR}/out/stage"
 MODULE_ID="sideveil_proxy"
 REMOTE_MOD_DIR="/data/adb/modules/${MODULE_ID}"
 REMOTE_PLUGIN_DIR="/data/system/sideveil/plugins/sideveil.proxy"
@@ -28,7 +31,7 @@ TMP_FILES=()
 cleanup() {
     local f
     for f in "${TMP_FILES[@]:-}"; do
-        [ -n "${f}" ] && rm -f "${f}" 2>/dev/null || true
+        [ -n "${f}" ] && rm -rf "${f}" 2>/dev/null || true
     done
     if [ "${ADB_SSH_ISOLATED}" -eq 1 ] && [ -n "${SSH_TARGET}" ] && [ "${#SSH_OPTS[@]}" -gt 0 ]; then
         ssh "${SSH_OPTS[@]}" -O exit "${SSH_TARGET}" >/dev/null 2>&1 || true
@@ -41,7 +44,7 @@ trap cleanup EXIT
 
 usage() {
     cat <<'EOF'
-Usage: ./reload.sh [options] [ssh-target]
+Usage: ./scripts/reload.sh [options] [ssh-target]
 
 Options:
   --ssh <host|user@host>  Deploy and reload over Strata container SSH (host-exec)
@@ -245,18 +248,18 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
     if [ "$DEPLOY_MODE" = "full" ] || [ "$DEPLOY_MODE" = "daemon" ]; then
         echo "[*] Building sideveil-proxy-daemon..."
         (
-            cd "${SCRIPT_DIR}/daemon"
+            cd "${ROOT_DIR}/daemon"
             run_in_env cargo build --release --target aarch64-linux-android -p sideveil-proxy-daemon
         )
-        mkdir -p "${SCRIPT_DIR}/bin"
-        cp "${SCRIPT_DIR}/daemon/target/aarch64-linux-android/release/sideveil-proxy-daemon" "${SCRIPT_DIR}/bin/sideveil-proxy-daemon"
-        chmod 0755 "${SCRIPT_DIR}/bin/sideveil-proxy-daemon"
+        mkdir -p "${STAGE_OUT_DIR}/bin"
+        cp "${ROOT_DIR}/daemon/target/aarch64-linux-android/release/sideveil-proxy-daemon" "${STAGE_OUT_DIR}/bin/sideveil-proxy-daemon"
+        chmod 0755 "${STAGE_OUT_DIR}/bin/sideveil-proxy-daemon"
     fi
 
     if [ "$DEPLOY_MODE" = "full" ] || [ "$DEPLOY_MODE" = "webui" ]; then
         echo "[*] Building WebUI bundle..."
         (
-            cd "${SCRIPT_DIR}/webui"
+            cd "${ROOT_DIR}/webui"
             run_in_env pnpm build
         )
     fi
@@ -265,17 +268,22 @@ fi
 # 2. Deploy Module Metadata (full mode)
 if [ "$DEPLOY_MODE" = "full" ]; then
     echo "[*] Deploying module metadata to ${REMOTE_MOD_DIR}..."
-    push_file "${SCRIPT_DIR}/module.prop" "${REMOTE_MOD_DIR}/module.prop" 0644
-    push_file "${SCRIPT_DIR}/customize.sh" "${REMOTE_MOD_DIR}/customize.sh" 0755
-    push_file "${SCRIPT_DIR}/uninstall.sh" "${REMOTE_MOD_DIR}/uninstall.sh" 0755
+    push_file "${MODULE_DIR}/module.prop" "${REMOTE_MOD_DIR}/module.prop" 0644
+    push_file "${MODULE_DIR}/customize.sh" "${REMOTE_MOD_DIR}/customize.sh" 0755
+    push_file "${MODULE_DIR}/uninstall.sh" "${REMOTE_MOD_DIR}/uninstall.sh" 0755
 fi
 
 # 3. Deploy WebUI / Plugin
 if [ "$DEPLOY_MODE" = "full" ] || [ "$DEPLOY_MODE" = "webui" ]; then
     echo "[*] Deploying plugin files to ${REMOTE_PLUGIN_DIR}..."
-    push_dir "${SCRIPT_DIR}/plugin" "${REMOTE_PLUGIN_DIR}"
-    push_dir "${SCRIPT_DIR}/plugin" "${REMOTE_MOD_DIR}/plugin"
-    exec_remote "chown -R 0:1000 '${REMOTE_PLUGIN_DIR}' && find '${REMOTE_PLUGIN_DIR}' -type d -exec chmod 0755 {} + && find '${REMOTE_PLUGIN_DIR}' -type f -exec chmod 0644 {} +"
+    PLUGIN_STAGE="$(mktemp -d)"
+    chmod 0755 "${PLUGIN_STAGE}"
+    TMP_FILES+=("${PLUGIN_STAGE}")
+    cp "${MODULE_DIR}/plugin/manifest.json" "${PLUGIN_STAGE}/manifest.json"
+    cp -r "${STAGE_OUT_DIR}/plugin/web" "${PLUGIN_STAGE}/web"
+    push_dir "${PLUGIN_STAGE}" "${REMOTE_PLUGIN_DIR}"
+    push_dir "${PLUGIN_STAGE}" "${REMOTE_MOD_DIR}/plugin"
+    exec_remote "chown -R 0:1000 '${REMOTE_PLUGIN_DIR}' '${REMOTE_MOD_DIR}/plugin' && find '${REMOTE_PLUGIN_DIR}' '${REMOTE_MOD_DIR}/plugin' -type d -exec chmod 0755 {} + && find '${REMOTE_PLUGIN_DIR}' '${REMOTE_MOD_DIR}/plugin' -type f -exec chmod 0644 {} +"
 
     echo "[*] Triggering SideVeil plugin reload..."
     exec_remote "if [ -x /data/adb/modules/sideveil/bin/sideveil-ctl ]; then /data/adb/modules/sideveil/bin/sideveil-ctl plugins reload 2>/dev/null || true; /data/adb/modules/sideveil/bin/sideveil-ctl plugins grant sideveil.proxy --all-pending >/dev/null 2>&1 || true; else am force-stop pochita.sideveil.host 2>/dev/null || true; fi"
@@ -284,11 +292,11 @@ fi
 # 3. Deploy Daemon & Restart Supervisor
 if [ "$DEPLOY_MODE" = "full" ] || [ "$DEPLOY_MODE" = "daemon" ]; then
     echo "[*] Deploying service.sh and sideveil-proxy-daemon to ${REMOTE_MOD_DIR}..."
-    push_file "${SCRIPT_DIR}/service.sh" "${REMOTE_MOD_DIR}/service.sh" 0755
-    push_file "${SCRIPT_DIR}/bin/sideveil-proxy-daemon" "${REMOTE_MOD_DIR}/bin/sideveil-proxy-daemon" 0755
-    if [ -d "${SCRIPT_DIR}/geodata" ] && [ -n "$(ls -A "${SCRIPT_DIR}/geodata" 2>/dev/null)" ]; then
+    push_file "${MODULE_DIR}/service.sh" "${REMOTE_MOD_DIR}/service.sh" 0755
+    push_file "${STAGE_OUT_DIR}/bin/sideveil-proxy-daemon" "${REMOTE_MOD_DIR}/bin/sideveil-proxy-daemon" 0755
+    if [ -d "${STAGE_OUT_DIR}/geodata" ] && [ -n "$(ls -A "${STAGE_OUT_DIR}/geodata" 2>/dev/null)" ]; then
         echo "[*] Deploying GeoData to ${REMOTE_MOD_DIR}/geodata..."
-        push_dir "${SCRIPT_DIR}/geodata" "${REMOTE_MOD_DIR}/geodata"
+        push_dir "${STAGE_OUT_DIR}/geodata" "${REMOTE_MOD_DIR}/geodata"
         exec_remote "chown -R 0:0 '${REMOTE_MOD_DIR}/geodata' && chmod 0755 '${REMOTE_MOD_DIR}/geodata' && find '${REMOTE_MOD_DIR}/geodata' -type f -exec chmod 0644 {} +"
     fi
 

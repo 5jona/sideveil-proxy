@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   contracts-and-webui:
@@ -32,6 +32,9 @@ jobs:
           node-version: "24"
           cache: "pnpm"
           cache-dependency-path: webui/pnpm-lock.yaml
+
+      - name: Verify version parity and changelog
+        run: node scripts/bump-version.mjs --check
 
       - name: Install WebUI dependencies
         run: pnpm --dir webui install --frozen-lockfile

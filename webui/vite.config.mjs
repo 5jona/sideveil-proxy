@@ -8,7 +8,7 @@ const kitRoot = process.env.POCHITA_KIT_ROOT?.trim()
   : undefined;
 
 export default createPochitaViteConfig({
-  outDir: path.resolve(__dirname, '../plugin/web'),
+  outDir: path.resolve(__dirname, '../out/stage/plugin/web'),
   port: 5179,
   ...(kitRoot ? { kitRoot } : {}),
   surface: 'native-glass',

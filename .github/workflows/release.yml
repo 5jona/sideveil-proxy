@@ -7,15 +7,20 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (optional; defaults to ref tag or module.prop version)"
+        description: "Archive tag label for manual dry-run builds (optional; defaults to module.prop version)"
         required: false
         type: string
+      dry_run:
+        description: "Dry-run mode (builds archive without publishing a GitHub Release)"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: release-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -28,6 +33,15 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Verify version parity and tag alignment
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            node scripts/bump-version.mjs --check --tag "${GITHUB_REF_NAME}"
+          else
+            node scripts/bump-version.mjs --check
+          fi
 
       - name: Install Rust toolchain and Android target
         uses: dtolnay/rust-toolchain@stable
@@ -52,21 +66,47 @@ jobs:
           cache: "pnpm"
           cache-dependency-path: webui/pnpm-lock.yaml
 
-      - name: Install Android NDK 30.0.16248370
+      - name: Resolve Android SDK & NDK paths
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          NDK_HOME="${SDK_ROOT}/ndk/30.0.16248370"
+          NDK_BIN="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "${NDK_BIN}" >> "${GITHUB_PATH}"
+          {
+            echo "ANDROID_HOME=${SDK_ROOT}"
+            echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
+            echo "ANDROID_NDK_HOME=${NDK_HOME}"
+            echo "AR_aarch64_linux_android=${NDK_BIN}/llvm-ar"
+            echo "RANLIB_aarch64_linux_android=${NDK_BIN}/llvm-ranlib"
+          } >> "${GITHUB_ENV}"
+
+      - name: Cache Android NDK r30
+        id: ndk-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_NDK_HOME }}
+          key: android-ndk-${{ runner.os }}-30.0.16248370
+
+      - name: Install Android NDK 30.0.16248370
+        if: steps.ndk-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          if [ -d "${ANDROID_NDK_HOME}" ]; then
+            echo "[*] Reusing existing Android NDK at ${ANDROID_NDK_HOME}"
+            exit 0
+          fi
+          SDK_ROOT="${ANDROID_SDK_ROOT}"
           SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
           echo "Using sdkmanager: ${SDKMANAGER} (SDK_ROOT=${SDK_ROOT})"
           yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null || true
           "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install "ndk;30.0.16248370"
-          NDK_BIN="${SDK_ROOT}/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          echo "${NDK_BIN}" >> "${GITHUB_PATH}"
-          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
-          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
-          echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/30.0.16248370" >> "${GITHUB_ENV}"
-          echo "AR_aarch64_linux_android=${NDK_BIN}/llvm-ar" >> "${GITHUB_ENV}"
-          echo "RANLIB_aarch64_linux_android=${NDK_BIN}/llvm-ranlib" >> "${GITHUB_ENV}"
+
+      - name: Cache Mihomo and GeoData assets
+        uses: actions/cache@v4
+        with:
+          path: out/cache
+          key: sideveil-proxy-mihomo-${{ hashFiles('scripts/fetch-mihomo.sh') }}
 
       - name: Install WebUI dependencies
         run: pnpm --dir webui install --frozen-lockfile
@@ -77,19 +117,22 @@ jobs:
           webui/node_modules/.bin/pochita-contracts-gen validate-fixtures contracts/schemas/proxy.schema.json contracts/fixtures
 
       - name: Build KernelSU module package
-        run: bash build.sh
+        env:
+          STRICT_GEODATA: "1"
+        run: bash scripts/build.sh
 
-      - name: Resolve release tag and package assets
+      - name: Resolve release tag, checksums, and OTA update.json
         id: package
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME}"
           elif [ -n "${INPUT_TAG:-}" ]; then
             TAG="${INPUT_TAG}"
           else
-            TAG="$(grep -E '^version=' module.prop | head -n 1 | cut -d= -f2-)"
+            TAG="$(grep -E '^version=' module/module.prop | head -n 1 | cut -d= -f2-)"
           fi
           case "${TAG}" in
             v*) ;;
@@ -102,6 +145,21 @@ jobs:
             cd release-assets
             sha256sum "sideveil-proxy-${TAG}.zip" > SHA256SUMS.txt
           )
+          TAG="${TAG}" node -e '
+            const fs = require("node:fs");
+            const prop = fs.readFileSync("module/module.prop", "utf8");
+            const codeMatch = prop.match(/^versionCode=(\d+)$/m);
+            if (!codeMatch) throw new Error("Missing versionCode in module/module.prop");
+            const tag = process.env.TAG;
+            const repo = process.env.GITHUB_REPOSITORY || "5jona/sideveil-proxy";
+            const payload = {
+              version: tag,
+              versionCode: Number(codeMatch[1]),
+              zipUrl: `https://github.com/${repo}/releases/download/${tag}/sideveil-proxy-${tag}.zip`,
+              changelog: `https://raw.githubusercontent.com/${repo}/${tag}/docs/CHANGELOG.md`,
+            };
+            fs.writeFileSync("release-assets/update.json", `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+          '
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
 
       - name: Upload release artifacts
@@ -111,26 +169,58 @@ jobs:
           path: |
             release-assets/sideveil-proxy-${{ steps.package.outputs.tag }}.zip
             release-assets/SHA256SUMS.txt
+            release-assets/update.json
+
+      - name: Extract release notes from docs/CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ steps.package.outputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          node -e '
+            const fs = require("node:fs");
+            const ver = process.argv[1];
+            const lines = fs.readFileSync("docs/CHANGELOG.md", "utf8").split(/\r?\n/);
+            const headerRe = new RegExp(`^## \\[${ver.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&")}\\](?:\\s|$)`);
+            const start = lines.findIndex((l) => headerRe.test(l));
+            if (start === -1) {
+              console.error(`Missing docs/CHANGELOG.md section for ${ver}`);
+              process.exit(1);
+            }
+            const rest = lines.slice(start + 1);
+            const endOffset = rest.findIndex((l) => /^## \[/.test(l));
+            const body = (endOffset === -1 ? rest : rest.slice(0, endOffset)).join("\n").trim();
+            if (!body) {
+              console.error(`Empty docs/CHANGELOG.md section for ${ver}`);
+              process.exit(1);
+            }
+            fs.writeFileSync("RELEASE_NOTES.md", `${body}\n`, "utf8");
+          ' "${VERSION}"
 
       - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.package.outputs.tag }}
         run: |
+          set -euo pipefail
+          extra_args=()
+          if [[ "${TAG}" == *-alpha* || "${TAG}" == *-beta* || "${TAG}" == *-rc* ]]; then
+            extra_args+=(--prerelease)
+          fi
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" \
               "release-assets/sideveil-proxy-${TAG}.zip" \
               "release-assets/SHA256SUMS.txt" \
+              "release-assets/update.json" \
               --clobber
           else
-            extra_args=()
-            if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
-              extra_args+=(--target "${GITHUB_SHA}")
-            fi
             gh release create "${TAG}" \
               "release-assets/sideveil-proxy-${TAG}.zip" \
               "release-assets/SHA256SUMS.txt" \
+              "release-assets/update.json" \
               --title "SideVeil Proxy ${TAG}" \
-              --generate-notes \
+              --notes-file RELEASE_NOTES.md \
               "${extra_args[@]}"
           fi

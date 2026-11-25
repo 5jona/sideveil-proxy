@@ -32,8 +32,8 @@ function walkFiles(dir, extensions, out = []) {
   return out;
 }
 
-test('plugin/manifest.json aligns 100% with SideVeil v1 schema and webui/src/manifest.ts', () => {
-  const manifestPath = path.join(REPO_ROOT, 'plugin/manifest.json');
+test('module/plugin/manifest.json aligns 100% with SideVeil v1 schema and webui/src/manifest.ts', () => {
+  const manifestPath = path.join(REPO_ROOT, 'module/plugin/manifest.json');
   assert.ok(fs.existsSync(manifestPath), `Missing manifest: ${manifestPath}`);
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
@@ -105,8 +105,8 @@ test('webui/src never accesses raw bridge globals or hardcodes FPS ceilings', ()
   }
 });
 
-test('compiled plugin/web/index.html (when built) includes color-scheme and theme bootstrap', () => {
-  const htmlPath = path.join(REPO_ROOT, 'plugin/web/index.html');
+test('compiled out/stage/plugin/web/index.html (when built) includes color-scheme and theme bootstrap', () => {
+  const htmlPath = path.join(REPO_ROOT, 'out/stage/plugin/web/index.html');
   if (!fs.existsSync(htmlPath)) {
     return;
   }

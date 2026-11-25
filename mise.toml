@@ -11,7 +11,7 @@ dir = "{{config_root}}"
 
 [tasks.build]
 description = "Build Rust proxy daemon, prepare Mihomo binary, build WebUI bundle, and package KernelSU zip"
-run = "bash build.sh"
+run = "bash scripts/build.sh"
 
 [tasks."contracts:gen"]
 description = "Regenerate Rust, TypeScript, and JSON Schema contract artifacts from contracts/proxy.contract.json"
@@ -46,10 +46,18 @@ description = "Format WebUI files with Biome"
 dir = "{{config_root}}/webui"
 run = "pnpm format"
 
+[tasks."version:bump"]
+description = "Bump module, Rust daemon, plugin manifest, WebUI, and docs/CHANGELOG.md versions (usage: mise run version:bump -- <X.Y.Z>)"
+run = "node scripts/bump-version.mjs"
+
+[tasks."version:check"]
+description = "Verify module, Rust daemon, plugin manifest, WebUI, and docs/CHANGELOG.md versions stay aligned"
+run = "node scripts/bump-version.mjs --check"
+
 [tasks.check]
-description = "Run contract drift checks, daemon checks, and WebUI quality gates"
-run = "mise run contracts:check && mise run daemon:check && mise run webui:check"
+description = "Run version check, contract drift checks, daemon checks, and WebUI quality gates"
+run = "mise run version:check && mise run contracts:check && mise run daemon:check && mise run webui:check"
 
 [tasks.clean]
-description = "Clean daemon, WebUI, cache, and packaging artifacts"
-run = "rm -rf out cache bin plugin/web webui/dist daemon/target"
+description = "Clean daemon, WebUI, staging, cache, and packaging artifacts"
+run = "rm -rf out webui/dist daemon/target"
