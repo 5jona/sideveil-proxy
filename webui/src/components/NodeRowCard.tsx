@@ -5,7 +5,7 @@
 
 import { Badge, Button, cn } from '@gojona/ui';
 import { Check, ChevronRight, Gauge } from 'lucide-react';
-import { memo } from 'react';
+import { memo, useCallback } from 'react';
 import { delayTone } from '../formatters.ts';
 import { isNodeUnavailable } from '../nodeState.ts';
 import { formatProtocolBadge, isBuiltinActionProtocol } from '../protocolBadges.ts';
@@ -59,6 +59,20 @@ export const NodeRowCard = memo(function NodeRowCard({
 
   const canJumpSubGroup = subGroupSelected !== null && Boolean(onJumpToGroup);
 
+  const handleSelectClick = useCallback(() => {
+    if (selectable) {
+      onSelectNode(groupName, node.name);
+    }
+  }, [groupName, node.name, onSelectNode, selectable]);
+
+  const handleJumpClick = useCallback(() => {
+    onJumpToGroup?.(node.name);
+  }, [node.name, onJumpToGroup]);
+
+  const handleTestClick = useCallback(() => {
+    onTestNodeDelay(node.name);
+  }, [node.name, onTestNodeDelay]);
+
   return (
     <li
       data-selected-node={isSelected ? 'true' : undefined}
@@ -72,11 +86,7 @@ export const NodeRowCard = memo(function NodeRowCard({
       <button
         type="button"
         disabled={!selectable}
-        onClick={() => {
-          if (selectable) {
-            onSelectNode(groupName, node.name);
-          }
-        }}
+        onClick={handleSelectClick}
         aria-pressed={isSelected}
         aria-label={
           selectable
@@ -128,7 +138,7 @@ export const NodeRowCard = memo(function NodeRowCard({
               variant="ghost"
               aria-label={`进入子策略组 ${node.name}`}
               title={`查看分组 ${node.name}`}
-              onClick={() => onJumpToGroup(node.name)}
+              onClick={handleJumpClick}
             >
               <ChevronRight className="size-3.5" />
             </Button>
@@ -142,7 +152,7 @@ export const NodeRowCard = memo(function NodeRowCard({
               variant="ghost"
               disabled={!live || isTesting}
               aria-label={`测试节点 ${node.name} 延迟`}
-              onClick={() => onTestNodeDelay(node.name)}
+              onClick={handleTestClick}
             >
               <Gauge className={cn('size-3.5', isTesting && 'animate-spin')} />
             </Button>

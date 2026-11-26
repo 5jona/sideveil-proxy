@@ -5,7 +5,7 @@
 
 import { Button, EmptyState, type FilterChipOption, FilterChips, StatusBanner } from '@gojona/ui';
 import { Network, Play, Search } from 'lucide-react';
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
 import { filterNodes, resolveEffectiveChain, sortNodesByDelay } from '../nodeState.ts';
 import type { ProxyGroupView, ProxyMode } from '../types.ts';
 import { NodeRowCard } from './NodeRowCard.tsx';
@@ -62,6 +62,7 @@ export const NodesTab = memo(function NodesTab({
 }: NodesTabProps) {
   const [localSortByDelay, setLocalSortByDelay] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [hideUnavailable, setHideUnavailable] = useState(false);
   const listRef = useRef<HTMLUListElement | null>(null);
 
@@ -109,9 +110,13 @@ export const NodesTab = memo(function NodesTab({
 
   const displayedNodes = useMemo(() => {
     if (!activeGroup) return [];
-    const filtered = filterNodes(activeGroup.nodes, searchQuery, hideUnavailable, isLive);
+    const filtered = filterNodes(activeGroup.nodes, deferredSearchQuery, hideUnavailable, isLive);
     return sortNodesByDelay(filtered, isLive && sortByDelay);
-  }, [activeGroup, hideUnavailable, isLive, searchQuery, sortByDelay]);
+  }, [activeGroup, deferredSearchQuery, hideUnavailable, isLive, sortByDelay]);
+
+  const handleSwitchToRuleMode = useCallback(() => {
+    onChangeProxyMode?.('rule');
+  }, [onChangeProxyMode]);
 
   const handleLocateSelected = useCallback(() => {
     const targetEl = listRef.current?.querySelector<HTMLElement>('[data-selected-node="true"]');
@@ -166,7 +171,7 @@ export const NodesTab = memo(function NodesTab({
   }
 
   const isGroupTesting = testingGroup === activeGroup.name;
-  const hasFilter = searchQuery.trim().length > 0 || (isLive && hideUnavailable);
+  const hasFilter = deferredSearchQuery.trim().length > 0 || (isLive && hideUnavailable);
 
   return (
     <div className={compact ? 'flex flex-col gap-1.5' : 'flex flex-col gap-2'}>
@@ -194,7 +199,7 @@ export const NodesTab = memo(function NodesTab({
                 size="sm"
                 variant="secondary"
                 aria-label="切回规则分流模式"
-                onClick={() => onChangeProxyMode('rule')}
+                onClick={handleSwitchToRuleMode}
               >
                 切回规则
               </Button>

@@ -5,6 +5,7 @@
 
 import { Badge, Button, Card, cn, Input } from '@gojona/ui';
 import { ArrowUpDown, Crosshair, EyeOff, Search, X, Zap } from 'lucide-react';
+import { type ChangeEvent, memo, useCallback } from 'react';
 import type { ProxyGroupView } from '../types.ts';
 
 function formatGroupModeLabel(group: ProxyGroupView): string {
@@ -44,7 +45,7 @@ export interface NodesToolbarCardProps {
  * In `compact` SideVeil drawer mode, search and quick actions share a single non-wrapping row
  * so the first node cards stay visible above the fold.
  */
-export function NodesToolbarCard({
+export const NodesToolbarCard = memo(function NodesToolbarCard({
   compact = false,
   activeGroup,
   effectiveChain,
@@ -65,6 +66,16 @@ export function NodesToolbarCard({
   const groupModeLabel = formatGroupModeLabel(activeGroup);
   const chainLabel =
     effectiveChain.length > 0 ? effectiveChain.join(' → ') : activeGroup.selected || '未选择';
+
+  const handleSearchInputChange = useCallback(
+    (e: ChangeEvent<HTMLInputElement>) => onChangeSearch(e.target.value),
+    [onChangeSearch],
+  );
+  const handleClearSearch = useCallback(() => onChangeSearch(''), [onChangeSearch]);
+  const handleTestGroupClick = useCallback(
+    () => onTestGroupDelay(activeGroup.name),
+    [activeGroup.name, onTestGroupDelay],
+  );
 
   return (
     <Card className={cn('flex flex-col', compact ? 'gap-1.5 px-2.5 py-2' : 'gap-2 px-3 py-2.5')}>
@@ -104,7 +115,7 @@ export function NodesToolbarCard({
             />
             <Input
               value={searchQuery}
-              onChange={(e) => onChangeSearch(e.target.value)}
+              onChange={handleSearchInputChange}
               placeholder="搜节点 / 协议"
               aria-label="搜索节点名称或协议"
               className="h-8 pl-7 pr-6 text-xs"
@@ -112,7 +123,7 @@ export function NodesToolbarCard({
             {searchQuery.length > 0 ? (
               <button
                 type="button"
-                onClick={() => onChangeSearch('')}
+                onClick={handleClearSearch}
                 aria-label="清除节点搜索"
                 className="absolute right-1.5 flex size-5 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               >
@@ -149,7 +160,7 @@ export function NodesToolbarCard({
                 className="h-8 shrink-0 whitespace-nowrap px-2"
                 disabled={!isLive || isGroupTesting}
                 aria-label={`对策略组 ${activeGroup.name} 执行整组测速`}
-                onClick={() => onTestGroupDelay(activeGroup.name)}
+                onClick={handleTestGroupClick}
               >
                 <Zap className="size-3" />
                 <span>{isGroupTesting ? '测速中' : '测速'}</span>
@@ -166,7 +177,7 @@ export function NodesToolbarCard({
             />
             <Input
               value={searchQuery}
-              onChange={(e) => onChangeSearch(e.target.value)}
+              onChange={handleSearchInputChange}
               placeholder="搜索地区、名称或协议（如 香港 / JP / Hy2）"
               aria-label="搜索节点名称或协议"
               className="pl-8 pr-8"
@@ -174,7 +185,7 @@ export function NodesToolbarCard({
             {searchQuery.length > 0 ? (
               <button
                 type="button"
-                onClick={() => onChangeSearch('')}
+                onClick={handleClearSearch}
                 aria-label="清除节点搜索"
                 className="absolute right-2 flex size-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               >
@@ -215,7 +226,7 @@ export function NodesToolbarCard({
                 className="shrink-0 whitespace-nowrap"
                 disabled={!isLive || isGroupTesting}
                 aria-label={`对策略组 ${activeGroup.name} 执行整组测速`}
-                onClick={() => onTestGroupDelay(activeGroup.name)}
+                onClick={handleTestGroupClick}
               >
                 <Zap className="size-3" />
                 <span>{isGroupTesting ? '测速中...' : '整组测速'}</span>
@@ -226,4 +237,4 @@ export function NodesToolbarCard({
       )}
     </Card>
   );
-}
+});

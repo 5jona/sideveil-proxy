@@ -13,30 +13,27 @@ use self::protocol::{canonical_group_type, canonical_protocol, resolve_member_pr
 use crate::subscription::SubscriptionError;
 use crate::types::{ProxyGroupView, ProxyNodeView};
 
-fn ykey(k: &str) -> Value {
-    Value::String(k.to_owned())
-}
-
 /// Extracts `proxy-groups` names in the exact declaration order from a subscription YAML.
 pub fn extract_group_order(raw_yaml: &str) -> Vec<String> {
     let Ok(Value::Mapping(root)) = serde_yaml_ng::from_str::<Value>(raw_yaml) else {
         return Vec::new();
     };
-    root.get(ykey("proxy-groups"))
-        .and_then(Value::as_sequence)
-        .map(|seq| {
-            seq.iter()
-                .filter_map(|item| {
-                    item.as_mapping()
-                        .and_then(|map| map.get(ykey("name")))
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    let Some(seq) = root.get("proxy-groups").and_then(Value::as_sequence) else {
+        return Vec::new();
+    };
+    let mut order = Vec::with_capacity(seq.len());
+    for item in seq {
+        if let Some(name) = item
+            .as_mapping()
+            .and_then(|map| map.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            order.push(name.to_owned());
+        }
+    }
+    order
 }
 
 /// Parses static [`ProxyGroupView`] entries directly from a local ClashMeta subscription YAML
@@ -61,25 +58,24 @@ pub fn parse_static_groups_for_mode(
     };
 
     let (proxy_order, protocol_map) = extract_proxy_protocols(&root);
-    let raw_groups = root
-        .get(ykey("proxy-groups"))
+    let raw_groups: &[Value] = root
+        .get("proxy-groups")
         .and_then(Value::as_sequence)
-        .cloned()
-        .unwrap_or_default();
-    let group_types = extract_group_types(&raw_groups);
+        .map_or(&[], Vec::as_slice);
+    let group_types = extract_group_types(raw_groups);
 
-    let mut groups: Vec<ProxyGroupView> = raw_groups
-        .iter()
-        .filter_map(|item| {
-            build_static_group(
-                item,
-                &proxy_order,
-                &protocol_map,
-                &group_types,
-                saved_selections,
-            )
-        })
-        .collect();
+    let mut groups: Vec<ProxyGroupView> = Vec::with_capacity(raw_groups.len());
+    for item in raw_groups {
+        if let Some(group) = build_static_group(
+            item,
+            &proxy_order,
+            &protocol_map,
+            &group_types,
+            saved_selections,
+        ) {
+            groups.push(group);
+        }
+    }
 
     if groups.is_empty() && !proxy_order.is_empty() {
         groups.push(build_fallback_group(
@@ -121,7 +117,10 @@ fn build_static_global_group(
     group_types: &HashMap<String, String>,
     saved_selections: &BTreeMap<String, String>,
 ) -> ProxyGroupView {
-    let mut members: Vec<String> = groups.iter().map(|g| g.name.clone()).collect();
+    let mut members: Vec<String> = Vec::with_capacity(groups.len() + proxy_order.len() + 1);
+    for g in groups {
+        members.push(g.name.clone());
+    }
     for proxy in proxy_order {
         if !members.iter().any(|m| m == proxy) {
             members.push(proxy.clone());
@@ -149,17 +148,17 @@ fn build_static_global_group(
 }
 
 fn extract_proxy_protocols(root: &Mapping) -> (Vec<String>, HashMap<String, String>) {
-    let mut proxy_order = Vec::new();
-    let mut protocol_map = HashMap::new();
-    let Some(seq) = root.get(ykey("proxies")).and_then(Value::as_sequence) else {
-        return (proxy_order, protocol_map);
+    let Some(seq) = root.get("proxies").and_then(Value::as_sequence) else {
+        return (Vec::new(), HashMap::new());
     };
+    let mut proxy_order = Vec::with_capacity(seq.len());
+    let mut protocol_map = HashMap::with_capacity(seq.len());
     for item in seq {
         let Some(map) = item.as_mapping() else {
             continue;
         };
         let Some(name) = map
-            .get(ykey("name"))
+            .get("name")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -167,7 +166,7 @@ fn extract_proxy_protocols(root: &Mapping) -> (Vec<String>, HashMap<String, Stri
             continue;
         };
         let proto = map
-            .get(ykey("type"))
+            .get("type")
             .and_then(Value::as_str)
             .map_or_else(|| "Unknown".to_owned(), canonical_protocol);
         proxy_order.push(name.to_owned());
@@ -177,17 +176,17 @@ fn extract_proxy_protocols(root: &Mapping) -> (Vec<String>, HashMap<String, Stri
 }
 
 fn extract_group_types(raw_groups: &[Value]) -> HashMap<String, String> {
-    let mut group_types = HashMap::new();
+    let mut group_types = HashMap::with_capacity(raw_groups.len());
     for item in raw_groups {
         if let Some(map) = item.as_mapping()
             && let Some(name) = map
-                .get(ykey("name"))
+                .get("name")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
         {
             let gtype = map
-                .get(ykey("type"))
+                .get("type")
                 .and_then(Value::as_str)
                 .map_or_else(|| "Selector".to_owned(), canonical_group_type);
             group_types.insert(name.to_owned(), gtype);
@@ -205,7 +204,7 @@ fn build_static_group(
 ) -> Option<ProxyGroupView> {
     let map = item.as_mapping()?;
     let name = map
-        .get(ykey("name"))
+        .get("name")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())?;
@@ -264,7 +263,7 @@ fn build_fallback_group(
 
 fn collect_group_members(map: &Mapping, all_proxies: &[String]) -> Vec<String> {
     let mut members: Vec<String> = map
-        .get(ykey("proxies"))
+        .get("proxies")
         .and_then(Value::as_sequence)
         .map(|seq| {
             seq.iter()
@@ -277,14 +276,15 @@ fn collect_group_members(map: &Mapping, all_proxies: &[String]) -> Vec<String> {
         .unwrap_or_default();
 
     let include_all = map
-        .get(ykey("include-all"))
+        .get("include-all")
         .and_then(Value::as_bool)
         .unwrap_or(false)
         || map
-            .get(ykey("include-all-proxies"))
+            .get("include-all-proxies")
             .and_then(Value::as_bool)
             .unwrap_or(false);
     if include_all {
+        members.reserve(all_proxies.len());
         for proxy in all_proxies {
             if !members.iter().any(|m| m == proxy) {
                 members.push(proxy.clone());
