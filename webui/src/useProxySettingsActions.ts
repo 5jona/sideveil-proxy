@@ -1,6 +1,5 @@
 /**
- * Advanced OpenClash-style proxy configuration, per-app split-tunneling,
- * and smart environment auto-toggle action hook.
+ * Advanced Mihomo proxy configuration and per-app split-tunneling action hook.
  */
 
 import { type RefObject, useCallback, useState } from 'react';
@@ -11,10 +10,8 @@ import {
   type ProxySettingsResponse,
   type ProxyStatusResponse,
   type SetAppRoutingParams,
-  type SmartNetworkEnv,
   type ToggleAppPackageParams,
   type UpdateAdvancedConfigParams,
-  type UpdateSmartToggleParams,
 } from './types.ts';
 
 /** Initial fallback settings snapshot used before the first `proxy.getSettings` response arrives. */
@@ -31,76 +28,43 @@ export const INITIAL_PROXY_SETTINGS: ProxySettingsResponse = {
     mixedPort: PROXY_DEFAULTS.DEFAULT_MIXED_PORT,
     quicMode: 'reject',
   },
-  smartToggle: {
-    enabled: false,
-    trustedSsids: [],
-    probeOpenclash: true,
-    openclashPort: PROXY_DEFAULTS.DEFAULT_OPENCLASH_PORT,
-    autoDisableOnLan: true,
-    autoEnableOutsideLan: true,
-  },
-  smartState: {
-    environment: 'unknown',
-    autoPaused: false,
-  },
   appRouting: {
     mode: 'off',
     packages: [],
   },
 };
 
-function formatEnvToast(env: SmartNetworkEnv, autoPaused: boolean): string {
-  const envLabel =
-    env === 'openclash'
-      ? '已检测到 OpenClash'
-      : env === 'trusted_wifi'
-        ? '已匹配受信任 Wi-Fi'
-        : env === 'external'
-          ? '当前处于外部网络'
-          : '暂未获取到网络环境';
-  return autoPaused ? `${envLabel}，已自动暂停代理` : envLabel;
-}
-
 /** Dependencies injected into {@link useProxySettingsActions}. */
 export interface SettingsActionDeps {
   mountedRef: RefObject<boolean>;
-  statusRef: RefObject<ProxyStatusResponse>;
   triggerHaptic: (kind: 'click' | 'tick' | 'heavy') => Promise<void> | void;
   pushToast: (message: string, tone?: 'info' | 'success' | 'warning' | 'danger') => void;
   refreshStatus: () => Promise<ProxyStatusResponse | null>;
   updateAdvancedConfig: (params: UpdateAdvancedConfigParams) => Promise<ProxySettingsResponse>;
-  updateSmartToggle: (params: UpdateSmartToggleParams) => Promise<ProxySettingsResponse>;
-  evaluateSmartToggle: () => Promise<ProxySettingsResponse>;
   setAppRouting: (params: SetAppRoutingParams) => Promise<ProxySettingsResponse>;
   toggleAppPackage: (params: ToggleAppPackageParams) => Promise<ProxySettingsResponse>;
 }
 
 /**
- * Manages persisted OpenClash-style advanced config, per-app split-tunneling,
- * smart toggle rules, and on-demand environment detection.
+ * Manages persisted Mihomo advanced configuration and per-app split-tunneling actions.
  */
 export function useProxySettingsActions({
   mountedRef,
-  statusRef,
   triggerHaptic,
   pushToast,
   refreshStatus,
   updateAdvancedConfig,
-  updateSmartToggle,
-  evaluateSmartToggle,
   setAppRouting,
   toggleAppPackage,
 }: SettingsActionDeps) {
   const [settings, setSettings] = useState<ProxySettingsResponse>(INITIAL_PROXY_SETTINGS);
   const [savingAdvanced, setSavingAdvanced] = useState(false);
-  const [savingSmartToggle, setSavingSmartToggle] = useState(false);
   const [savingAppRouting, setSavingAppRouting] = useState(false);
-  const [evaluatingSmart, setEvaluatingSmart] = useState(false);
 
   const applySettings = useCallback((next: ProxySettingsResponse | null | undefined) => {
-    if (!next?.advanced || !next?.smartToggle || !next?.smartState) return;
+    if (!next?.advanced) return;
     setSettings({
-      ...next,
+      advanced: next.advanced,
       appRouting: next.appRouting ?? { mode: 'off', packages: [] },
     });
   }, []);
@@ -113,12 +77,9 @@ export function useProxySettingsActions({
         const res = await updateAdvancedConfig(patch);
         if (!mountedRef.current) return;
         applySettings(res);
-        const latest = (await refreshStatus()) ?? statusRef.current;
-        if (!mountedRef.current) return;
-        if (latest.running && latest.fallbackActive) {
-          pushToast('高级配置已保存，但 TUN 接管异常已降级为本地端口', 'warning');
-        } else {
-          pushToast('高级配置已保存并应用', 'success');
+        await refreshStatus();
+        if (mountedRef.current) {
+          pushToast('网络配置已保存并应用', 'success');
         }
       } catch (err) {
         await refreshStatus().catch(() => null);
@@ -127,58 +88,8 @@ export function useProxySettingsActions({
         if (mountedRef.current) setSavingAdvanced(false);
       }
     },
-    [
-      applySettings,
-      mountedRef,
-      pushToast,
-      refreshStatus,
-      statusRef,
-      triggerHaptic,
-      updateAdvancedConfig,
-    ],
+    [applySettings, mountedRef, pushToast, refreshStatus, triggerHaptic, updateAdvancedConfig],
   );
-
-  const handleUpdateSmartToggle = useCallback(
-    async (patch: UpdateSmartToggleParams, toastMessage?: string) => {
-      void triggerHaptic('tick');
-      setSavingSmartToggle(true);
-      try {
-        const res = await updateSmartToggle(patch);
-        if (!mountedRef.current) return;
-        applySettings(res);
-        await refreshStatus();
-        if (mountedRef.current && toastMessage) {
-          pushToast(toastMessage, 'success');
-        }
-      } catch (err) {
-        if (mountedRef.current) pushToast(formatProxyError(err), 'danger');
-      } finally {
-        if (mountedRef.current) setSavingSmartToggle(false);
-      }
-    },
-    [applySettings, mountedRef, pushToast, refreshStatus, triggerHaptic, updateSmartToggle],
-  );
-
-  const handleEvaluateSmartToggle = useCallback(async () => {
-    void triggerHaptic('click');
-    setEvaluatingSmart(true);
-    try {
-      const res = await evaluateSmartToggle();
-      if (!mountedRef.current) return;
-      applySettings(res);
-      await refreshStatus();
-      if (mountedRef.current && res?.smartState) {
-        pushToast(
-          formatEnvToast(res.smartState.environment, res.smartState.autoPaused),
-          res.smartState.environment === 'unknown' ? 'warning' : 'info',
-        );
-      }
-    } catch (err) {
-      if (mountedRef.current) pushToast(formatProxyError(err), 'danger');
-    } finally {
-      if (mountedRef.current) setEvaluatingSmart(false);
-    }
-  }, [applySettings, evaluateSmartToggle, mountedRef, pushToast, refreshStatus, triggerHaptic]);
 
   const handleSetAppRouting = useCallback(
     async (params: SetAppRoutingParams, toastMessage?: string) => {
@@ -188,11 +99,8 @@ export function useProxySettingsActions({
         const res = await setAppRouting(params);
         if (!mountedRef.current) return;
         applySettings(res);
-        const latest = (await refreshStatus()) ?? statusRef.current;
-        if (!mountedRef.current) return;
-        if (latest.running && latest.fallbackActive) {
-          pushToast('分流列表已保存，但 TUN 接管异常已回退至本地端口', 'warning');
-        } else if (toastMessage) {
+        await refreshStatus();
+        if (mountedRef.current && toastMessage) {
           pushToast(toastMessage, 'success');
         }
       } catch (err) {
@@ -201,7 +109,7 @@ export function useProxySettingsActions({
         if (mountedRef.current) setSavingAppRouting(false);
       }
     },
-    [applySettings, mountedRef, pushToast, refreshStatus, setAppRouting, statusRef, triggerHaptic],
+    [applySettings, mountedRef, pushToast, refreshStatus, setAppRouting, triggerHaptic],
   );
 
   const handleToggleAppPackage = useCallback(
@@ -232,13 +140,9 @@ export function useProxySettingsActions({
   return {
     settings,
     savingAdvanced,
-    savingSmartToggle,
     savingAppRouting,
-    evaluatingSmart,
     applySettings,
     handleUpdateAdvancedConfig,
-    handleUpdateSmartToggle,
-    handleEvaluateSmartToggle,
     handleSetAppRouting,
     handleToggleAppPackage,
   };

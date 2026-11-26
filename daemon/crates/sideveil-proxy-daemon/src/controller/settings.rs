@@ -1,4 +1,4 @@
-//! Advanced OpenClash-style configuration and per-app split-tunnel RPC handlers for `ProxyController`.
+//! Advanced Mihomo configuration and per-app split-tunnel RPC handlers for `ProxyController`.
 
 use std::sync::Arc;
 
@@ -27,12 +27,12 @@ fn requires_mihomo_reload(before: &ProxyAdvancedConfig, after: &ProxyAdvancedCon
 }
 
 impl ProxyController {
-    /// Handles `proxy.getSettings` by returning advanced config, smart-toggle preferences, and live state.
+    /// Handles `proxy.getSettings` by returning advanced config and per-app routing settings.
     pub(super) async fn rpc_get_settings(&self) -> Value {
         to_value(&self.inner.lock().await.snapshot_settings())
     }
 
-    /// Handles `proxy.updateAdvancedConfig` by persisting sanitized OpenClash-style options and
+    /// Handles `proxy.updateAdvancedConfig` by persisting sanitized Mihomo core options and
     /// hot-reloading or restarting the running Mihomo core when needed.
     pub(super) async fn rpc_update_advanced_config(
         self: &Arc<Self>,
@@ -75,7 +75,14 @@ impl ProxyController {
                 self.stop_core_locked(&life).await;
                 if let Err(err) = self.start_core_locked(&life).await {
                     let msg = err.to_string();
-                    self.inner.lock().await.last_error = Some(msg);
+                    let rb = self
+                        .mutate_state(|g| {
+                            g.state.enabled = false;
+                            g.last_error = Some(msg);
+                        })
+                        .await;
+                    self.persist_state_logged(rb, "updateAdvancedConfig restart failure")
+                        .await;
                     let status = self.get_status().await;
                     drop(life);
                     self.emit_status(&status);
@@ -120,10 +127,8 @@ impl ProxyController {
             )
         };
         self.persist_state(state).await?;
-        if was_running && split_toggled {
-            self.reload_active_config_locked(&life).await?;
-        }
-        self.reapply_tun_routing_locked(&life).await;
+        self.apply_split_tunnel_runtime_locked(&life, was_running, split_toggled)
+            .await?;
         drop(life);
         Ok(to_value(&settings))
     }
@@ -155,11 +160,42 @@ impl ProxyController {
             )
         };
         self.persist_state(state).await?;
-        if was_running && split_toggled {
-            self.reload_active_config_locked(&life).await?;
-        }
-        self.reapply_tun_routing_locked(&life).await;
+        self.apply_split_tunnel_runtime_locked(&life, was_running, split_toggled)
+            .await?;
         drop(life);
         Ok(to_value(&settings))
+    }
+
+    async fn apply_split_tunnel_runtime_locked(
+        self: &Arc<Self>,
+        life: &tokio::sync::MutexGuard<'_, ()>,
+        was_running: bool,
+        split_toggled: bool,
+    ) -> ControllerResult<()> {
+        if !was_running {
+            return Ok(());
+        }
+        if split_toggled && let Err(err) = self.reload_active_config_locked(life).await {
+            eprintln!("[{PLUGIN_ID}] split-tunnel DNS hot-reload failed, restarting core: {err}");
+            self.stop_core_locked(life).await;
+            if let Err(start_err) = self.start_core_locked(life).await {
+                let msg = start_err.to_string();
+                let rb = self
+                    .mutate_state(|g| {
+                        g.state.enabled = false;
+                        g.last_error = Some(msg);
+                    })
+                    .await;
+                self.persist_state_logged(rb, "split-tunnel restart failure")
+                    .await;
+                let status = self.get_status().await;
+                self.emit_status(&status);
+                self.emit_current_groups().await;
+                return Err(start_err);
+            }
+            return Ok(());
+        }
+        self.reapply_tun_routing_locked(life).await;
+        Ok(())
     }
 }

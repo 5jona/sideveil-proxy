@@ -7,10 +7,15 @@ mod dns;
 mod dns_tests;
 mod dns_wire;
 
+use std::fmt::Write as _;
 use std::io;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use ring::rand::{SecureRandom, SystemRandom};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::oneshot;
@@ -21,18 +26,24 @@ use crate::routing::MIHOMO_BYPASS_MARK;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Scoped local HTTP proxy relay whose background accept loop stops on drop.
+/// Scoped authenticated local HTTP proxy relay whose background accept loop stops on drop.
 #[derive(Debug)]
-pub(super) struct BypassRelay {
+pub(crate) struct BypassRelay {
     addr: SocketAddr,
+    auth_token: String,
     stop_tx: Option<oneshot::Sender<()>>,
 }
 
 impl BypassRelay {
-    /// Starts an ephemeral loopback relay on `127.0.0.1:0`.
-    pub(super) async fn start() -> io::Result<Self> {
+    /// Starts an authenticated ephemeral loopback relay on `127.0.0.1:0`.
+    pub(crate) async fn start() -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
+        let auth_token = generate_relay_token()?;
+        let expected_auth = Arc::new(format!(
+            "Basic {}",
+            BASE64_STANDARD.encode(format!("sv:{auth_token}"))
+        ));
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
 
         tokio::spawn(async move {
@@ -42,8 +53,9 @@ impl BypassRelay {
                     _ = &mut stop_rx => break,
                     accepted = listener.accept() => {
                         let Ok((client, _)) = accepted else { break };
+                        let expected = Arc::clone(&expected_auth);
                         tokio::spawn(async move {
-                            let _ = handle_client(client).await;
+                            let _ = handle_client(client, &expected).await;
                         });
                     }
                 }
@@ -52,14 +64,32 @@ impl BypassRelay {
 
         Ok(Self {
             addr,
+            auth_token,
             stop_tx: Some(stop_tx),
         })
     }
 
-    /// Returns the `http://127.0.0.1:<port>` proxy URL for `reqwest::Proxy`.
-    pub(super) fn proxy_url(&self) -> String {
-        format!("http://{}", self.addr)
+    /// Returns the authenticated `http://sv:<token>@127.0.0.1:<port>` proxy URL for `reqwest::Proxy`.
+    pub(crate) fn proxy_url(&self) -> String {
+        format!("http://sv:{}@{}", self.auth_token, self.addr)
     }
+
+    #[cfg(test)]
+    pub(crate) const fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+}
+
+fn generate_relay_token() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| io::Error::other("CSPRNG failure generating bypass relay token"))?;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    Ok(out)
 }
 
 impl Drop for BypassRelay {
@@ -70,21 +100,28 @@ impl Drop for BypassRelay {
     }
 }
 
-async fn handle_client(mut client: TcpStream) -> io::Result<()> {
+async fn handle_client(mut client: TcpStream, expected_auth: &str) -> io::Result<()> {
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 1024];
-    let header_end = loop {
-        let n = client.read(&mut chunk).await?;
-        if n == 0 {
-            return Ok(());
+    let header_end = tokio::time::timeout(CONNECT_TIMEOUT, async {
+        loop {
+            let n = client.read(&mut chunk).await?;
+            if n == 0 {
+                return Ok::<Option<usize>, io::Error>(None);
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = find_header_end(&buf) {
+                return Ok(Some(pos));
+            }
+            if buf.len() > MAX_HEADER_BYTES {
+                return Ok(None);
+            }
         }
-        buf.extend_from_slice(&chunk[..n]);
-        if let Some(pos) = find_header_end(&buf) {
-            break pos;
-        }
-        if buf.len() > MAX_HEADER_BYTES {
-            return Ok(());
-        }
+    })
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "proxy header read timed out"))??;
+    let Some(header_end) = header_end else {
+        return Ok(());
     };
 
     let head = String::from_utf8_lossy(&buf[..header_end]);
@@ -92,6 +129,15 @@ async fn handle_client(mut client: TcpStream) -> io::Result<()> {
     let Some(req_line) = lines.next() else {
         return Ok(());
     };
+    let header_lines: Vec<&str> = lines.collect();
+    if !is_authorized(&header_lines, expected_auth) {
+        let _ = client
+            .write_all(
+                b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"sideveil\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await;
+        return Ok(());
+    }
     let mut parts = req_line.split_whitespace();
     let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next())
     else {
@@ -130,8 +176,12 @@ async fn handle_client(mut client: TcpStream) -> io::Result<()> {
     };
 
     let mut rewritten = format!("{method} {origin_path} {version}\r\n");
-    for line in lines {
-        if line.is_empty() || line.to_ascii_lowercase().starts_with("proxy-connection:") {
+    for line in header_lines {
+        let lower = line.to_ascii_lowercase();
+        if line.is_empty()
+            || lower.starts_with("proxy-connection:")
+            || lower.starts_with("proxy-authorization:")
+        {
             continue;
         }
         rewritten.push_str(line);
@@ -145,6 +195,26 @@ async fn handle_client(mut client: TcpStream) -> io::Result<()> {
     }
     let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
     Ok(())
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn is_authorized(header_lines: &[&str], expected_auth: &str) -> bool {
+    header_lines.iter().any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.trim().eq_ignore_ascii_case("proxy-authorization")
+                && ct_eq(value.trim().as_bytes(), expected_auth.as_bytes())
+        })
+    })
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {

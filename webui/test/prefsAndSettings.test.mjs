@@ -19,11 +19,9 @@ test('groupPrefs persists per-subscription selected group and sortByDelay resili
     },
   };
 
-  // Unavailable or empty storage falls back safely.
   assert.deepEqual(loadGroupPrefs(null), { selectedGroupBySub: {}, sortByDelay: false });
   assert.deepEqual(loadGroupPrefs(mockStorage), { selectedGroupBySub: {}, sortByDelay: false });
 
-  // Malformed JSON or throwing storage never crashes.
   backing.set(GROUP_PREFS_STORAGE_KEY, '{not-valid-json');
   assert.deepEqual(loadGroupPrefs(mockStorage), { selectedGroupBySub: {}, sortByDelay: false });
   const throwingStorage = {
@@ -37,7 +35,6 @@ test('groupPrefs persists per-subscription selected group and sortByDelay resili
   assert.deepEqual(loadGroupPrefs(throwingStorage), { selectedGroupBySub: {}, sortByDelay: false });
   saveGroupPrefs({ selectedGroupBySub: { 'sub-a': '流媒体' }, sortByDelay: true }, throwingStorage);
 
-  // Round-trip per-subscription group memory and sortByDelay.
   let prefs = rememberSelectedGroup(loadGroupPrefs(null), 'sub-a', '流媒体');
   prefs = rememberSelectedGroup(prefs, 'sub-b', '自动选择');
   prefs = { ...prefs, sortByDelay: true };
@@ -56,14 +53,12 @@ test('groupPrefs persists per-subscription selected group and sortByDelay resili
     { name: '默认组', groupType: 'Selector', selected: 'C', selectable: true, nodes: [] },
   ];
 
-  // Restores remembered group for sub-a even when currentSelection is null (drawer reopened).
   assert.equal(resolveSelectedGroup(subAGroups, null, restored, 'sub-a'), '流媒体');
-  // Falls back cleanly to groups[0].name when remembered group is absent in another subscription.
   assert.equal(resolveSelectedGroup(subCGroups, '流媒体', restored, 'sub-c'), '默认组');
   assert.equal(resolveSelectedGroup([], '流媒体', restored, 'sub-a'), null);
 });
 
-test('mockProxyBridge handles advanced config and smart toggle settings lifecycle', () => {
+test('mockProxyBridge handles advanced config and Mihomo core update / rollback / restoreBundled lifecycle', () => {
   const { onMockPluginInvoke } = createMockProxyHandlers();
 
   const initial = onMockPluginInvoke(RPC_METHODS.PROXY_GET_SETTINGS);
@@ -72,7 +67,6 @@ test('mockProxyBridge handles advanced config and smart toggle settings lifecycl
   assert.equal(initial.advanced.ipv6, true);
   assert.equal(initial.advanced.quicMode, 'reject');
   assert.equal(initial.advanced.dnsEnhancedMode, 'fake-ip');
-  assert.equal(initial.smartToggle.enabled, false);
   assert.deepEqual(initial.appRouting, { mode: 'off', packages: [] });
 
   const updatedAdv = onMockPluginInvoke(RPC_METHODS.PROXY_UPDATE_ADVANCED_CONFIG, {
@@ -89,24 +83,41 @@ test('mockProxyBridge handles advanced config and smart toggle settings lifecycl
   assert.equal(updatedAdv.advanced.mixedPort, 7898);
   assert.equal(onMockPluginInvoke(RPC_METHODS.PROXY_GET_STATUS).mixedPort, 7898);
 
-  // Add current mock SSID ('Cafe-Guest') to trusted list and evaluate -> auto-pauses proxy.
-  onMockPluginInvoke(RPC_METHODS.PROXY_UPDATE_SMART_TOGGLE, {
-    enabled: true,
-    trustedSsids: ['HomeWifi-5G', 'Cafe-Guest'],
-    autoDisableOnLan: true,
-    autoEnableOutsideLan: true,
+  // Check stable release and run full progress progression.
+  const checked = onMockPluginInvoke(RPC_METHODS.CORE_CHECK_UPDATE, {
+    channel: 'stable',
+    useProxy: true,
   });
-  const paused = onMockPluginInvoke(RPC_METHODS.PROXY_EVALUATE_SMART_TOGGLE);
-  assert.equal(paused.smartState.environment, 'trusted_wifi');
-  assert.equal(paused.smartState.autoPaused, true);
-  assert.equal(onMockPluginInvoke(RPC_METHODS.PROXY_GET_STATUS).running, false);
+  assert.equal(checked.updateAvailable, true);
+  assert.equal(checked.latestVersion, 'v1.19.35');
 
-  // Remove 'Cafe-Guest' from trusted list and re-evaluate -> auto-resumes proxy.
-  onMockPluginInvoke(RPC_METHODS.PROXY_UPDATE_SMART_TOGGLE, {
-    trustedSsids: ['HomeWifi-5G'],
+  const started = onMockPluginInvoke(RPC_METHODS.CORE_START_UPDATE, {
+    channel: 'stable',
+    useProxy: true,
   });
-  const resumed = onMockPluginInvoke(RPC_METHODS.PROXY_EVALUATE_SMART_TOGGLE);
-  assert.equal(resumed.smartState.environment, 'external');
-  assert.equal(resumed.smartState.autoPaused, false);
-  assert.equal(onMockPluginInvoke(RPC_METHODS.PROXY_GET_STATUS).running, true);
+  assert.equal(started.phase, 'downloading');
+  assert.ok(started.downloadedBytes > 0);
+
+  const mid = onMockPluginInvoke(RPC_METHODS.CORE_GET_UPDATE_STATUS);
+  assert.equal(mid.phase, 'downloading');
+  const verifying = onMockPluginInvoke(RPC_METHODS.CORE_GET_UPDATE_STATUS);
+  assert.equal(verifying.phase, 'verifying');
+  const applying = onMockPluginInvoke(RPC_METHODS.CORE_GET_UPDATE_STATUS);
+  assert.equal(applying.phase, 'applying');
+  const done = onMockPluginInvoke(RPC_METHODS.CORE_GET_UPDATE_STATUS);
+  assert.equal(done.phase, 'succeeded');
+  assert.equal(done.info.currentVersion, 'v1.19.35');
+  assert.equal(done.info.usingOverride, true);
+  assert.equal(done.info.hasBackup, true);
+
+  // Rollback restores previous version and clears backup.
+  const rolledBack = onMockPluginInvoke(RPC_METHODS.CORE_ROLLBACK);
+  assert.equal(rolledBack.rolledBack, true);
+  assert.equal(rolledBack.info.currentVersion, 'v1.19.34');
+  assert.equal(rolledBack.info.hasBackup, false);
+
+  // Restore bundled succeeds cleanly.
+  const restored = onMockPluginInvoke(RPC_METHODS.CORE_RESTORE_BUNDLED);
+  assert.equal(restored.info.currentVersion, restored.info.bundledVersion);
+  assert.equal(restored.info.usingOverride, false);
 });

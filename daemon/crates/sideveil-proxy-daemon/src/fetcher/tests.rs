@@ -62,6 +62,24 @@ async fn direct_bypass_relay_fetches_http_payload() {
 }
 
 #[tokio::test]
+async fn bypass_relay_rejects_unauthenticated_clients_with_407() {
+    let relay = BypassRelay::start().await.expect("start relay");
+    let mut sock = tokio::net::TcpStream::connect(relay.addr())
+        .await
+        .expect("connect relay");
+    sock.write_all(b"CONNECT example.invalid:443 HTTP/1.1\r\nHost: example.invalid:443\r\n\r\n")
+        .await
+        .expect("write unauth request");
+    let mut buf = [0u8; 256];
+    let n = sock.read(&mut buf).await.expect("read response");
+    let resp = String::from_utf8_lossy(&buf[..n]);
+    assert!(
+        resp.starts_with("HTTP/1.1 407"),
+        "expected 407 Proxy Authentication Required, got: {resp}"
+    );
+}
+
+#[tokio::test]
 async fn fetch_errors_never_leak_url_path_or_query_token() {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await

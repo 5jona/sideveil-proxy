@@ -9,7 +9,10 @@
     "format": "biome check --write .",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dev": "vite",
-    "build": "vite build",
+    "dev:webroot": "vite --config vite.webroot.config.mjs",
+    "build:drawer": "vite build",
+    "build:webroot": "vite build --config vite.webroot.config.mjs",
+    "build": "pnpm build:drawer && pnpm build:webroot",
     "test": "node --import @gojona/config/register-ts --test test/*.test.mjs",
     "check": "pnpm lint && pnpm typecheck && pnpm build && pnpm test"
   },

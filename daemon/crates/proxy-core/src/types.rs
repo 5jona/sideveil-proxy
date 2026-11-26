@@ -3,23 +3,22 @@
 //! Wire definitions are generated from `contracts/proxy.contract.json`; this module re-exports
 //! them and provides ergonomic Rust trait implementations, sanitization, and helper methods.
 
-use crate::generated::settings::{UpdateAdvancedConfigParams, UpdateSmartToggleParams};
-use crate::{DEFAULT_MIXED_PORT, DEFAULT_OPENCLASH_PORT};
+use crate::DEFAULT_MIXED_PORT;
+use crate::generated::settings::UpdateAdvancedConfigParams;
 
 pub use crate::generated::models::{
+    CoreUpdateChannel, CoreUpdateInfo, CoreUpdatePhase, CoreUpdateStatusResponse,
     DiagnosticCheckItem, DiagnosticStatus, ProxyGroupView, ProxyMode, ProxyNodeView, ProxyRunState,
-    ProxyStatusResponse, RoutingMode, SubscriptionSummary, SubscriptionUserInfo,
+    ProxyStatusResponse, SiteProbeCategory, SiteProbeItem, SiteProbeStatus, SubscriptionSummary,
+    SubscriptionUserInfo,
 };
 pub use crate::generated::settings::{
     AppRoutingConfig, AppRoutingMode, CoreLogLevel, DnsEnhancedMode, ProxyAdvancedConfig,
-    ProxySettingsResponse, QuicMode, SmartNetworkEnv, SmartToggleConfig, SmartToggleRuntimeState,
-    TunStack,
+    ProxySettingsResponse, QuicMode, TunStack,
 };
 
 /// Minimum unprivileged TCP port permitted for the local HTTP/SOCKS5 mixed listener.
 pub const MIN_MIXED_PORT: u16 = 1024;
-/// Minimum TCP port permitted for OpenClash external controller probing.
-pub const MIN_OPENCLASH_PORT: u16 = 1;
 
 #[allow(clippy::derivable_impls)]
 impl Default for ProxyMode {
@@ -40,16 +39,23 @@ impl ProxyMode {
 }
 
 #[allow(clippy::derivable_impls)]
-impl Default for RoutingMode {
+impl Default for ProxyRunState {
     fn default() -> Self {
-        Self::Tun
+        Self::Stopped
     }
 }
 
 #[allow(clippy::derivable_impls)]
-impl Default for ProxyRunState {
+impl Default for CoreUpdateChannel {
     fn default() -> Self {
-        Self::Stopped
+        Self::Stable
+    }
+}
+
+#[allow(clippy::derivable_impls)]
+impl Default for CoreUpdatePhase {
+    fn default() -> Self {
+        Self::Idle
     }
 }
 
@@ -185,13 +191,6 @@ impl CoreLogLevel {
     }
 }
 
-#[allow(clippy::derivable_impls)]
-impl Default for SmartNetworkEnv {
-    fn default() -> Self {
-        Self::Unknown
-    }
-}
-
 impl Default for ProxyAdvancedConfig {
     fn default() -> Self {
         Self {
@@ -251,67 +250,10 @@ impl ProxyAdvancedConfig {
     }
 }
 
-impl Default for SmartToggleConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            trusted_ssids: Vec::new(),
-            probe_openclash: true,
-            openclash_port: DEFAULT_OPENCLASH_PORT,
-            auto_disable_on_lan: true,
-            auto_enable_outside_lan: true,
-        }
-    }
-}
-
-impl SmartToggleConfig {
-    /// Sanitizes `openclash_port` (`1..=65535`) and trims/deduplicates `trusted_ssids`.
-    pub fn sanitize(&mut self) {
-        self.openclash_port = sanitize_openclash_port(self.openclash_port);
-        self.trusted_ssids = sanitize_ssids(&self.trusted_ssids);
-    }
-
-    /// Merges a partial or full [`UpdateSmartToggleParams`] patch and sanitizes values.
-    pub fn apply_update(&mut self, patch: &UpdateSmartToggleParams) {
-        if let Some(v) = patch.enabled {
-            self.enabled = v;
-        }
-        if let Some(ref ssids) = patch.trusted_ssids {
-            self.trusted_ssids.clone_from(ssids);
-        }
-        if let Some(v) = patch.probe_openclash {
-            self.probe_openclash = v;
-        }
-        if let Some(v) = patch.openclash_port {
-            self.openclash_port = v;
-        }
-        if let Some(v) = patch.auto_disable_on_lan {
-            self.auto_disable_on_lan = v;
-        }
-        if let Some(v) = patch.auto_enable_outside_lan {
-            self.auto_enable_outside_lan = v;
-        }
-        self.sanitize();
-    }
-}
-
-impl Default for SmartToggleRuntimeState {
-    fn default() -> Self {
-        Self {
-            environment: SmartNetworkEnv::Unknown,
-            current_ssid: None,
-            auto_paused: false,
-            reason: None,
-        }
-    }
-}
-
 impl ProxyStatusResponse {
-    /// Derives the high-level [`ProxyRunState`] from running and fallback flags.
+    /// Derives the high-level [`ProxyRunState`] from the running flag.
     pub const fn run_state(&self) -> ProxyRunState {
-        if self.fallback_active {
-            ProxyRunState::Fallback
-        } else if self.running {
+        if self.running {
             ProxyRunState::Running
         } else {
             ProxyRunState::Stopped
@@ -328,27 +270,6 @@ pub const fn sanitize_mixed_port(port: u16) -> u16 {
     } else {
         port
     }
-}
-
-/// Sanitizes an OpenClash external controller port into `1..=65535` (falling back to [`DEFAULT_OPENCLASH_PORT`] on `0`).
-pub const fn sanitize_openclash_port(port: u16) -> u16 {
-    if port < MIN_OPENCLASH_PORT {
-        DEFAULT_OPENCLASH_PORT
-    } else {
-        port
-    }
-}
-
-/// Trims whitespace, discards empty entries, and deduplicates SSIDs while preserving order.
-pub fn sanitize_ssids(raw: &[String]) -> Vec<String> {
-    let mut cleaned = Vec::with_capacity(raw.len());
-    for entry in raw {
-        let trimmed = entry.trim();
-        if !trimmed.is_empty() && !cleaned.iter().any(|existing: &String| existing == trimmed) {
-            cleaned.push(trimmed.to_owned());
-        }
-    }
-    cleaned
 }
 
 /// Trims whitespace, discards empty or invalid entries, and deduplicates Android package names.

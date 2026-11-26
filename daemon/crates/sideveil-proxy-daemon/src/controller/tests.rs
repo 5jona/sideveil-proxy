@@ -80,7 +80,7 @@ async fn stale_unexpected_exit_generation_is_strict_noop() {
     let ctrl = Arc::new(ProxyController::new(dir.clone(), dir.join("no-mihomo")));
     ctrl.on_unexpected_exit(42, "stale crash".to_owned()).await;
     let status = ctrl.get_status().await;
-    assert!(!status.fallback_active);
+    assert!(!status.running);
     assert!(status.last_error.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }

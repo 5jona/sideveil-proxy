@@ -19,6 +19,7 @@ export interface NodesTabProps {
   live: boolean;
   proxyMode: ProxyMode;
   busy?: boolean;
+  compact?: boolean;
   selectedGroupName: string | null;
   sortByDelay?: boolean;
   onToggleSortByDelay?: () => void;
@@ -30,7 +31,7 @@ export interface NodesTabProps {
   onTestNodeDelay: (nodeName: string) => void;
   onTestGroupDelay: (groupName: string) => void;
   onChangeProxyMode?: (mode: ProxyMode) => void;
-  onGoToImport: () => void;
+  onGoToImport?: () => void;
   onStartProxy: () => void;
 }
 
@@ -44,6 +45,7 @@ export function NodesTab({
   live,
   proxyMode,
   busy = false,
+  compact = false,
   selectedGroupName,
   sortByDelay: controlledSortByDelay,
   onToggleSortByDelay,
@@ -111,12 +113,18 @@ export function NodesTab({
     return (
       <EmptyState
         icon={<Network className="size-5" />}
-        title="暂无策略组与节点"
-        description="导入 ClashMeta 或 Base64 订阅后即可浏览与切换代理节点。"
+        title="暂无订阅与节点"
+        description={
+          onGoToImport
+            ? '导入 Clash 或 Base64 订阅链接后即可浏览、测速并切换代理节点。'
+            : '请打开 KernelSU 管理器中的「SideVeil 代理管理」导入订阅，即可在此快速切线。'
+        }
         action={
-          <Button size="sm" variant="pill" onClick={onGoToImport}>
-            前往导入订阅
-          </Button>
+          onGoToImport ? (
+            <Button size="sm" variant="pill" onClick={onGoToImport}>
+              前往导入订阅
+            </Button>
+          ) : undefined
         }
       />
     );
@@ -126,12 +134,12 @@ export function NodesTab({
     return (
       <EmptyState
         icon={<Network className="size-5" />}
-        title="订阅已就绪，代理尚未启动"
-        description="启动代理内核后即可加载完整策略组并开始测速与接管流量。"
+        title="订阅已就绪，代理尚未开启"
+        description="开启代理后即可加载完整策略组并测速切换节点。"
         action={
           <Button size="sm" variant="pill" disabled={busy} onClick={onStartProxy}>
             <Play className="size-3.5" />
-            <span>立即启动代理</span>
+            <span>立即开启代理</span>
           </Button>
         }
       />
@@ -142,8 +150,8 @@ export function NodesTab({
     return (
       <EmptyState
         icon={<Network className="size-5" />}
-        title="正在同步策略组与节点"
-        description="代理内核已启动，节点列表即将刷新完成。"
+        title="正在同步节点列表"
+        description="代理已开启，节点信息即将刷新完成。"
       />
     );
   }
@@ -152,15 +160,15 @@ export function NodesTab({
   const hasFilter = searchQuery.trim().length > 0 || (isLive && hideUnavailable);
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className={compact ? 'flex flex-col gap-1.5' : 'flex flex-col gap-2'}>
       {hasSubscription && !running ? (
         <StatusBanner
           tone="info"
-          title="代理未启动 · 离线节点预览"
-          description="可先浏览与预选节点，启动后即可测速与接管流量"
+          title="代理未开启 · 离线节点预览"
+          description="可先查看或预选节点，开启代理后即可测速并生效"
           action={
             <Button size="sm" variant="pill" disabled={busy} onClick={onStartProxy}>
-              立即启动
+              立即开启
             </Button>
           }
         />
@@ -170,7 +178,7 @@ export function NodesTab({
         <StatusBanner
           tone="warning"
           title="当前处于「直连」模式"
-          description="全部网络请求均直接连接而不经过下方任何代理节点；日常代理请切回「规则」模式。"
+          description="所有网络请求将直接联网而不经过下方节点；日常使用建议切回「规则」模式。"
           action={
             onChangeProxyMode ? (
               <Button
@@ -188,7 +196,7 @@ export function NodesTab({
         <StatusBanner
           tone="info"
           title="全局代理模式生效中"
-          description="全部流量将优先走 GLOBAL 策略组选定节点，已自动定位全局组。"
+          description="所有流量均走 GLOBAL 策略组选中的节点，已自动定位到全局组。"
         />
       ) : null}
 
@@ -200,6 +208,7 @@ export function NodesTab({
       />
 
       <NodesToolbarCard
+        compact={compact}
         activeGroup={activeGroup}
         effectiveChain={effectiveChain}
         displayedCount={displayedNodes.length}
@@ -220,8 +229,8 @@ export function NodesTab({
       {displayedNodes.length === 0 ? (
         <EmptyState
           icon={<Search className="size-5" />}
-          title="未匹配到符合条件的节点"
-          description="可尝试更换关键词或关闭「隐藏超时」筛选。"
+          title="未找到匹配的节点"
+          description="可尝试更换搜索词或关闭「隐藏超时」筛选。"
           action={
             <Button
               size="sm"

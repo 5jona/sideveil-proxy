@@ -2,8 +2,13 @@
 // Source: contracts/proxy.contract.json
 
 import type {
+  CheckCoreUpdateParams,
   CloseConnectionsResponse,
+  ConnectivityTestResponse,
+  CoreUpdateInfo,
+  CoreUpdateStatusResponse,
   DiagnosticsResponse,
+  EgressIpResponse,
   ListConnectionsParams,
   ListConnectionsResponse,
   NodesListResponse,
@@ -14,7 +19,7 @@ import type {
   SetAutoUpdateParams,
   SetEnabledParams,
   SetModeParams,
-  SetRoutingModeParams,
+  StartCoreUpdateParams,
   SubscriptionIdParams,
   SubscriptionImportParams,
   SubscriptionImportResponse,
@@ -31,7 +36,6 @@ import type {
   SetAppRoutingParams,
   ToggleAppPackageParams,
   UpdateAdvancedConfigParams,
-  UpdateSmartToggleParams,
 } from './proxySettings.ts';
 
 /** Shared plugin identity and default runtime parameters. */
@@ -39,7 +43,6 @@ export const PROXY_DEFAULTS = {
   PLUGIN_ID: 'sideveil.proxy',
   DEFAULT_MIXED_PORT: 7890,
   DEFAULT_CONTROLLER_PORT: 19090,
-  DEFAULT_OPENCLASH_PORT: 9090,
   DEFAULT_AUTO_UPDATE_HOURS: 24,
   DEFAULT_DELAY_TEST_URL: 'http://www.gstatic.com/generate_204',
   DEFAULT_DELAY_TIMEOUT_MS: 5000,
@@ -66,20 +69,24 @@ export const PROXY_METHODS = {
   PROXY_GET_STATUS: 'proxy.getStatus',
   PROXY_SET_ENABLED: 'proxy.setEnabled',
   PROXY_SET_MODE: 'proxy.setMode',
-  PROXY_SET_ROUTING_MODE: 'proxy.setRoutingMode',
   PROXY_SET_AUTO_UPDATE: 'proxy.setAutoUpdate',
   PROXY_ROLLBACK_NETWORK: 'proxy.rollbackNetwork',
   PROXY_GET_SETTINGS: 'proxy.getSettings',
   PROXY_UPDATE_ADVANCED_CONFIG: 'proxy.updateAdvancedConfig',
-  PROXY_UPDATE_SMART_TOGGLE: 'proxy.updateSmartToggle',
-  PROXY_EVALUATE_SMART_TOGGLE: 'proxy.evaluateSmartToggle',
   PROXY_SET_APP_ROUTING: 'proxy.setAppRouting',
   PROXY_TOGGLE_APP_PACKAGE: 'proxy.toggleAppPackage',
   PROXY_CLOSE_CONNECTIONS: 'proxy.closeConnections',
   PROXY_GET_TRAFFIC: 'proxy.getTraffic',
   PROXY_LIST_CONNECTIONS: 'proxy.listConnections',
   PROXY_RUN_DIAGNOSTICS: 'proxy.runDiagnostics',
+  PROXY_TEST_CONNECTIVITY: 'proxy.testConnectivity',
+  PROXY_CHECK_EGRESS_IP: 'proxy.checkEgressIp',
   PROXY_UPDATE_SUBSCRIPTION: 'proxy.updateSubscription',
+  CORE_CHECK_UPDATE: 'core.checkUpdate',
+  CORE_START_UPDATE: 'core.startUpdate',
+  CORE_GET_UPDATE_STATUS: 'core.getUpdateStatus',
+  CORE_ROLLBACK: 'core.rollback',
+  CORE_RESTORE_BUNDLED: 'core.restoreBundled',
   SUBSCRIPTION_LIST: 'subscription.list',
   SUBSCRIPTION_IMPORT: 'subscription.import',
   SUBSCRIPTION_REFRESH: 'subscription.refresh',
@@ -105,10 +112,6 @@ export interface ProxyRpcMethodMap {
     params: SetModeParams;
     result: ProxyStatusResponse;
   };
-  'proxy.setRoutingMode': {
-    params: SetRoutingModeParams;
-    result: ProxyStatusResponse;
-  };
   'proxy.setAutoUpdate': {
     params: SetAutoUpdateParams;
     result: ProxyStatusResponse;
@@ -123,14 +126,6 @@ export interface ProxyRpcMethodMap {
   };
   'proxy.updateAdvancedConfig': {
     params: UpdateAdvancedConfigParams;
-    result: ProxySettingsResponse;
-  };
-  'proxy.updateSmartToggle': {
-    params: UpdateSmartToggleParams;
-    result: ProxySettingsResponse;
-  };
-  'proxy.evaluateSmartToggle': {
-    params: void;
     result: ProxySettingsResponse;
   };
   'proxy.setAppRouting': {
@@ -157,9 +152,37 @@ export interface ProxyRpcMethodMap {
     params: void;
     result: DiagnosticsResponse;
   };
+  'proxy.testConnectivity': {
+    params: void;
+    result: ConnectivityTestResponse;
+  };
+  'proxy.checkEgressIp': {
+    params: void;
+    result: EgressIpResponse;
+  };
   'proxy.updateSubscription': {
     params: UpdateSubscriptionParams;
     result: SubscriptionRefreshResponse;
+  };
+  'core.checkUpdate': {
+    params: CheckCoreUpdateParams;
+    result: CoreUpdateInfo;
+  };
+  'core.startUpdate': {
+    params: StartCoreUpdateParams;
+    result: CoreUpdateStatusResponse;
+  };
+  'core.getUpdateStatus': {
+    params: void;
+    result: CoreUpdateStatusResponse;
+  };
+  'core.rollback': {
+    params: void;
+    result: CoreUpdateStatusResponse;
+  };
+  'core.restoreBundled': {
+    params: void;
+    result: CoreUpdateStatusResponse;
   };
   'subscription.list': {
     params: void;

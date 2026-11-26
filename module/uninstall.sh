@@ -10,6 +10,7 @@ MIHOMO_BIN="${MODDIR}/bin/mihomo"
 PLUGIN_DIR="/data/system/sideveil/plugins/sideveil.proxy"
 DATA_DIR="/data/system/sideveil/data/sideveil.proxy"
 SUPERVISOR_PID_FILE="/data/adb/sideveil/run/sideveil-proxy-supervisor.pid"
+CONTROL_SOCKET_FILE="/data/adb/sideveil/run/sideveil-proxy.sock"
 
 terminate_pid() {
     target_pid="$1"
@@ -134,5 +135,6 @@ done
 cleanup_ip_rules ""
 cleanup_ip_rules "-6"
 
-# Remove plugin frontend and manifest (preserve user configs in data/sideveil.proxy)
+# Remove plugin frontend, stale control socket, and manifest (preserve user configs in data/sideveil.proxy)
+rm -f "$CONTROL_SOCKET_FILE"
 rm -rf "$PLUGIN_DIR"

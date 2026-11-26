@@ -10,6 +10,8 @@ for cg in /sys/fs/cgroup/cgroup.procs /dev/cpuctl/cgroup.procs /dev/cpuset/cgrou
     [ -w "$cg" ] && printf '%s\n' "$$" > "$cg" 2>/dev/null || true
 done
 
+umask 077
+
 MODDIR="${0%/*}"
 LOG_TAG="SideVeilProxySvc"
 
@@ -21,6 +23,7 @@ SUPERVISOR_PID_FILE="${ROOT_RUN_DIR}/sideveil-proxy-supervisor.pid"
 DAEMON_LOG_FILE="${ROOT_RUN_DIR}/sideveil-proxy-daemon.log"
 MAX_LOG_BYTES=524288
 HUB_SOCKET="${RUN_DIR}/hub.sock"
+CONTROL_SOCKET="${ROOT_RUN_DIR}/sideveil-proxy.sock"
 DAEMON_BIN="${MODDIR}/bin/sideveil-proxy-daemon"
 MIHOMO_BIN="${MODDIR}/bin/mihomo"
 DAEMON_PID=""
@@ -65,7 +68,7 @@ terminate_pid_gracefully() {
     if kill -0 "$target_pid" 2>/dev/null; then
         kill -TERM "$target_pid" 2>/dev/null || true
         step=0
-        while [ "$step" -lt 10 ] && kill -0 "$target_pid" 2>/dev/null; do
+        while [ "$step" -lt 25 ] && kill -0 "$target_pid" 2>/dev/null; do
             sleep 0.2
             step=$((step + 1))
         done
@@ -175,9 +178,10 @@ sync_plugin_if_needed() {
     fi
 }
 
-mkdir -p "$PLUGIN_DIR" "$DATA_DIR" "$RUN_DIR" "$ROOT_RUN_DIR"
-chown 0:0 "$DATA_DIR"
-chmod 0700 "$DATA_DIR"
+(umask 022 && mkdir -p "$PLUGIN_DIR" "$RUN_DIR")
+mkdir -p "$DATA_DIR" "$ROOT_RUN_DIR"
+chown 0:0 "$DATA_DIR" "$ROOT_RUN_DIR"
+chmod 0700 "$DATA_DIR" "$ROOT_RUN_DIR"
 
 sync_plugin_if_needed
 
@@ -198,10 +202,13 @@ if [ -f "$SUPERVISOR_PID_FILE" ]; then
     fi
 fi
 printf '%s\n' "$$" > "$SUPERVISOR_PID_FILE"
+chown 0:0 "$SUPERVISOR_PID_FILE" 2>/dev/null || true
+chmod 0600 "$SUPERVISOR_PID_FILE" 2>/dev/null || true
 
 stop_existing_processes
 
 BACKOFF_SEC=2
+DISABLED_HANDLED=0
 while true; do
     if [ -f "${MODDIR}/remove" ]; then
         log_info "Module marked for removal. Stopping supervisor."
@@ -211,19 +218,24 @@ while true; do
     fi
 
     if [ -f "${MODDIR}/disable" ]; then
-        log_info "Module marked as disabled. Halting proxy daemon."
-        stop_existing_processes
-        run_rollback
+        if [ "$DISABLED_HANDLED" -eq 0 ]; then
+            log_info "Module marked as disabled. Halting proxy daemon."
+            stop_existing_processes
+            run_rollback
+            DISABLED_HANDLED=1
+        fi
         BACKOFF_SEC=2
         sleep 5
         continue
     fi
+    DISABLED_HANDLED=0
 
     rotate_log_if_needed
     start_ts="$(date +%s 2>/dev/null || printf '0')"
     log_info "Launching sideveil-proxy-daemon..."
     "$DAEMON_BIN" \
         --hub-socket "$HUB_SOCKET" \
+        --control-socket "$CONTROL_SOCKET" \
         --data-dir "$DATA_DIR" \
         --mihomo-bin "$MIHOMO_BIN" >>"$DAEMON_LOG_FILE" 2>&1 &
     DAEMON_PID=$!

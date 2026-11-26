@@ -156,7 +156,7 @@ export function useProxyDelayProbes({
             (ms) => typeof ms === 'number' && Number.isFinite(ms) && ms > 0,
           ).length;
           if (okCount === 0) {
-            pushToast('整组节点均无响应，请检查订阅节点或前往「连接」页运行连通性诊断', 'warning');
+            pushToast('整组节点均无响应，请检查订阅节点或运行网络测试排查', 'warning');
           } else {
             pushToast(`整组测速完成（${okCount} 个节点可用）`, 'success');
           }

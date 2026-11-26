@@ -1,6 +1,7 @@
 @import "@gojona/ui/styles.css";
 @source "./";
 @source "../main.tsx";
+@source "../webroot";
 
 .proxy-node-item {
   content-visibility: auto;
@@ -12,4 +13,12 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 54px;
   contain: layout style;
+}
+
+/* Keep KernelSU Manager sticky header sleek and single-row on narrow phone viewports (~360dp). */
+.proxy-manager-shell .pochita-shell-header {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
 }

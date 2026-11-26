@@ -1,15 +1,9 @@
 /**
- * Subscription CRUD and smart-environment evaluation state helpers for `mockProxyBridge.ts`.
+ * Subscription CRUD state helpers for `mockProxyBridge.ts`.
  */
 
-import {
-  cloneSettings,
-  cloneStatus,
-  cloneSubscription,
-  redactDisplayUrl,
-} from './mockProxyFixtures.ts';
+import { cloneStatus, cloneSubscription, redactDisplayUrl } from './mockProxyFixtures.ts';
 import type {
-  ProxySettingsResponse,
   ProxyStatusResponse,
   SubscriptionIdParams,
   SubscriptionImportParams,
@@ -34,34 +28,6 @@ export function buildMockSubscriptionList(store: MockSubStore): SubscriptionList
       ? { activeId: store.status.activeSubscriptionId }
       : {}),
   };
-}
-
-export function evaluateMockSmartToggle(
-  settings: ProxySettingsResponse,
-  status: ProxyStatusResponse,
-): ProxySettingsResponse {
-  const ssid = settings.smartState.currentSsid;
-  const isTrusted = ssid != null && settings.smartToggle.trustedSsids.includes(ssid);
-  if (isTrusted) {
-    settings.smartState.environment = 'trusted_wifi';
-    settings.smartState.reason = `Trusted Wi-Fi matched (${ssid})`;
-    if (settings.smartToggle.enabled && settings.smartToggle.autoDisableOnLan && status.running) {
-      status.running = false;
-      settings.smartState.autoPaused = true;
-    }
-  } else {
-    settings.smartState.environment = 'external';
-    settings.smartState.reason = 'External network detected';
-    if (
-      settings.smartToggle.enabled &&
-      settings.smartToggle.autoEnableOutsideLan &&
-      settings.smartState.autoPaused
-    ) {
-      status.running = true;
-      settings.smartState.autoPaused = false;
-    }
-  }
-  return cloneSettings(settings);
 }
 
 export function updateMockSubscription(

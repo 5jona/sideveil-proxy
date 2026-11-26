@@ -5,14 +5,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use proxy_core::rpc::{
-    DiagnosticsResponse, ListConnectionsResponse, NodesListResponse, ProxySettingsResponse,
+    ConnectivityTestResponse, CoreUpdateInfo, CoreUpdateStatusResponse, DiagnosticsResponse,
+    EgressIpResponse, ListConnectionsResponse, NodesListResponse, ProxySettingsResponse,
     ProxyTrafficResponse, SelectNodeResponse, SubscriptionImportResponse, SubscriptionListResponse,
     SubscriptionRefreshResponse, TestDelayResponse, TestGroupDelayResponse,
 };
-use proxy_core::types::{
-    ProxyAdvancedConfig, ProxyRunState, ProxyStatusResponse, SmartNetworkEnv,
-    SmartToggleRuntimeState,
-};
+use proxy_core::types::{CoreUpdatePhase, ProxyAdvancedConfig, ProxyRunState, ProxyStatusResponse};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -56,9 +54,6 @@ fn golden_positive_fixtures_round_trip_losslessly() {
     let stopped: ProxyStatusResponse = assert_round_trip("ProxyStatusResponse.stopped.json");
     assert_eq!(stopped.run_state(), ProxyRunState::Stopped);
 
-    let fallback: ProxyStatusResponse = assert_round_trip("ProxyStatusResponse.fallback.json");
-    assert_eq!(fallback.run_state(), ProxyRunState::Fallback);
-
     let subs: SubscriptionListResponse =
         assert_round_trip("SubscriptionListResponse.populated.json");
     assert_eq!(subs.subscriptions.len(), 2);
@@ -86,18 +81,6 @@ fn golden_positive_fixtures_round_trip_losslessly() {
     let default_settings: ProxySettingsResponse =
         assert_round_trip("ProxySettingsResponse.default.json");
     assert_eq!(default_settings.advanced, ProxyAdvancedConfig::default());
-    assert_eq!(
-        default_settings.smart_state.environment,
-        SmartNetworkEnv::Unknown
-    );
-
-    let openclash_settings: ProxySettingsResponse =
-        assert_round_trip("ProxySettingsResponse.openclash.json");
-    assert_eq!(
-        openclash_settings.smart_state.environment,
-        SmartNetworkEnv::Openclash
-    );
-    assert!(openclash_settings.smart_state.auto_paused);
 
     let traffic: ProxyTrafficResponse = assert_round_trip("ProxyTrafficResponse.ok.json");
     assert_eq!(traffic.active_connections, 14);
@@ -112,6 +95,20 @@ fn golden_positive_fixtures_round_trip_losslessly() {
     let diag_tail: DiagnosticsResponse = assert_round_trip("DiagnosticsResponse.withLogTail.json");
     assert_eq!(diag_tail.items.len(), 1);
     assert_eq!(diag_tail.core_log_tail.as_ref().map(Vec::len), Some(1));
+
+    let conn_test: ConnectivityTestResponse = assert_round_trip("ConnectivityTestResponse.ok.json");
+    assert!(conn_test.proxy_running);
+    assert_eq!(conn_test.sites.len(), 5);
+
+    let egress: EgressIpResponse = assert_round_trip("EgressIpResponse.ok.json");
+    assert!(egress.proxy.ok && egress.direct.ok);
+
+    let core_info: CoreUpdateInfo = assert_round_trip("CoreUpdateInfo.available.json");
+    assert!(core_info.update_available);
+
+    let core_status: CoreUpdateStatusResponse =
+        assert_round_trip("CoreUpdateStatusResponse.succeeded.json");
+    assert_eq!(core_status.phase, CoreUpdatePhase::Succeeded);
 }
 
 #[test]
@@ -130,9 +127,6 @@ fn golden_invalid_fixtures_are_rejected_by_serde() {
         }),
         ("invalid-settings-bad-stack.json", |v: Value| {
             serde_json::from_value::<ProxyAdvancedConfig>(v).is_err()
-        }),
-        ("invalid-settings-bad-env.json", |v: Value| {
-            serde_json::from_value::<SmartToggleRuntimeState>(v).is_err()
         }),
     ] {
         let wrapper: Value = serde_json::from_str(&read_fixture(file)).expect("wrapper json");

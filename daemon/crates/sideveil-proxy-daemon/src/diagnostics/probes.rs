@@ -4,18 +4,19 @@ use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use proxy_core::rpc::{DiagnosticCheckItem, DiagnosticStatus};
-use proxy_core::types::{DnsEnhancedMode, RoutingMode};
+use proxy_core::types::DnsEnhancedMode;
 use reqwest::{Client, Proxy};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+
+use crate::connectivity::fcm::{
+    FCM_PROBE_TIMEOUT, FCM_TARGET, FcmProbeFailure, probe_fcm_direct, probe_fcm_over_proxy,
+};
 
 const NET_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 const GOOGLE_204_URL: &str = "http://connectivitycheck.gstatic.com/generate_204";
-const FCM_TARGET: &str = "mtalk.google.com:5228";
 
 pub(super) async fn probe_dns_hijack(
     running: bool,
-    routing_mode: RoutingMode,
     effective_dns_mode: DnsEnhancedMode,
 ) -> DiagnosticCheckItem {
     let start = Instant::now();
@@ -28,13 +29,7 @@ pub(super) async fn probe_dns_hijack(
         Ok(Ok(mut addrs)) => {
             let latency_ms = elapsed_ms(start);
             if let Some(addr) = addrs.next() {
-                evaluate_dns_hijack_ip(
-                    addr.ip(),
-                    running,
-                    routing_mode,
-                    effective_dns_mode,
-                    latency_ms,
-                )
+                evaluate_dns_hijack_ip(addr.ip(), running, effective_dns_mode, latency_ms)
             } else {
                 DiagnosticCheckItem {
                     id: "dns_hijack".to_owned(),
@@ -65,14 +60,11 @@ pub(super) async fn probe_dns_hijack(
 pub(super) fn evaluate_dns_hijack_ip(
     ip: IpAddr,
     running: bool,
-    routing_mode: RoutingMode,
     effective_dns_mode: DnsEnhancedMode,
     latency_ms: u32,
 ) -> DiagnosticCheckItem {
     let fake = is_fake_ip(ip);
-    let expect_fake_ip = running
-        && routing_mode == RoutingMode::Tun
-        && effective_dns_mode == DnsEnhancedMode::FakeIp;
+    let expect_fake_ip = running && effective_dns_mode == DnsEnhancedMode::FakeIp;
 
     if expect_fake_ip && !fake {
         return DiagnosticCheckItem {
@@ -153,13 +145,12 @@ pub(super) async fn probe_google_204(mixed_port: u16, running: bool) -> Diagnost
         }
         Err(err) => {
             let local_port_down = running
-                && (err.is_connect()
-                    || tokio::time::timeout(
-                        Duration::from_millis(300),
-                        TcpStream::connect(("127.0.0.1", mixed_port)),
-                    )
-                    .await
-                    .is_ok_and(|res| res.is_err()));
+                && tokio::time::timeout(
+                    Duration::from_millis(300),
+                    TcpStream::connect(("127.0.0.1", mixed_port)),
+                )
+                .await
+                .is_ok_and(|res| res.is_err());
             let summary = if local_port_down {
                 format!("Local proxy port 127.0.0.1:{mixed_port} unreachable")
             } else if err.is_timeout() {
@@ -182,53 +173,36 @@ pub(super) async fn probe_google_204(mixed_port: u16, running: bool) -> Diagnost
 }
 
 pub(super) async fn probe_fcm_5228(mixed_port: u16, running: bool) -> DiagnosticCheckItem {
-    let start = Instant::now();
-    let probe = async {
-        if running {
-            let mut stream = TcpStream::connect(format!("127.0.0.1:{mixed_port}")).await?;
-            let req = format!("CONNECT {FCM_TARGET} HTTP/1.1\r\nHost: {FCM_TARGET}\r\n\r\n");
-            stream.write_all(req.as_bytes()).await?;
-            let mut buf = [0u8; 256];
-            let n = stream.read(&mut buf).await?;
-            let resp = String::from_utf8_lossy(&buf[..n]);
-            if resp.starts_with("HTTP/1.1 200") || resp.starts_with("HTTP/1.0 200") {
-                Ok(())
-            } else {
-                let first_line = resp.lines().next().unwrap_or("empty response");
-                Err(std::io::Error::other(format!(
-                    "CONNECT rejected: {first_line}"
-                )))
-            }
-        } else {
-            let _stream = TcpStream::connect(FCM_TARGET).await?;
-            Ok(())
-        }
+    let result = if running {
+        probe_fcm_over_proxy(mixed_port, FCM_PROBE_TIMEOUT).await
+    } else {
+        probe_fcm_direct(FCM_PROBE_TIMEOUT).await
     };
 
-    match tokio::time::timeout(NET_PROBE_TIMEOUT, probe).await {
-        Ok(Ok(())) => DiagnosticCheckItem {
+    match result {
+        Ok(latency_ms) => DiagnosticCheckItem {
             id: "fcm_5228".to_owned(),
             status: DiagnosticStatus::Ok,
             summary: format!(
-                "FCM push channel ({FCM_TARGET}) reachable via {}",
+                "FCM push channel ({FCM_TARGET}) TLS reachable via {}",
                 if running { "proxy" } else { "direct" }
             ),
             detail: None,
-            latency_ms: Some(elapsed_ms(start)),
+            latency_ms: Some(u32::try_from(latency_ms).unwrap_or(u32::MAX)),
         },
-        Ok(Err(err)) => DiagnosticCheckItem {
+        Err(FcmProbeFailure::Failed { latency_ms, detail }) => DiagnosticCheckItem {
             id: "fcm_5228".to_owned(),
             status: DiagnosticStatus::Fail,
             summary: "FCM port 5228 unreachable".to_owned(),
-            detail: Some(err.to_string()),
-            latency_ms: Some(elapsed_ms(start)),
+            detail: Some(detail),
+            latency_ms: Some(u32::try_from(latency_ms).unwrap_or(u32::MAX)),
         },
-        Err(_) => DiagnosticCheckItem {
+        Err(FcmProbeFailure::Timeout { latency_ms }) => DiagnosticCheckItem {
             id: "fcm_5228".to_owned(),
             status: DiagnosticStatus::Fail,
             summary: "FCM port 5228 timed out (4s)".to_owned(),
             detail: None,
-            latency_ms: Some(elapsed_ms(start)),
+            latency_ms: Some(u32::try_from(latency_ms).unwrap_or(u32::MAX)),
         },
     }
 }

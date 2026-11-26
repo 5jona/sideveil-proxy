@@ -8,8 +8,6 @@ use std::io::{self, Read as _};
 use std::path::Path;
 use std::time::Duration;
 
-use proxy_core::types::RoutingMode;
-
 use super::super::error::{ControllerError, ControllerResult};
 use crate::mihomo_api::MihomoApiClient;
 use crate::routing::{
@@ -19,15 +17,11 @@ use crate::routing::{
 
 const GEODATA_FILES: &[&str] = &["country.mmdb", "geoip.metadb", "geosite.dat", "geoip.dat"];
 
-/// Seeds bundled GeoData files from `<module_dir>/geodata/` into `<data_dir>/runtime/`
+/// Seeds bundled GeoData files from `geodata_dir` into `<data_dir>/runtime/`
 /// whenever missing, size-mismatched, or older than the bundled source, using atomic
 /// `tmp -> fsync -> rename` replacement.
-pub(super) fn seed_bundled_geodata(mihomo_bin: &Path, work_dir: &Path) {
-    let Some(geodata_dir) = mihomo_bin
-        .parent()
-        .and_then(Path::parent)
-        .map(|root| root.join("geodata"))
-    else {
+pub(super) fn seed_bundled_geodata(geodata_dir: Option<&Path>, work_dir: &Path) {
+    let Some(geodata_dir) = geodata_dir else {
         return;
     };
     if !geodata_dir.is_dir() {
@@ -124,27 +118,23 @@ pub(in crate::controller) async fn sync_global_selector_if_direct(
     }
 }
 
-pub(super) async fn activate_tun_or_fallback(
-    routing_mode: RoutingMode,
+/// Activates Android TUN policy routing and verifies the 3s canary probe,
+/// rolling back TUN rules immediately on any failure.
+pub(super) async fn activate_tun_strict(
     mixed_port: u16,
     routing_cfg: &RoutingApplyConfig,
-) -> (bool, Option<String>) {
-    if routing_mode != RoutingMode::Tun {
-        return (false, None);
-    }
+) -> Result<(), String> {
     let tun_result = async {
         wait_for_tun_interface(TUN_DEVICE, Duration::from_secs(4)).await?;
         apply_tun_routing(TUN_DEVICE, routing_cfg).await?;
         canary_probe(TUN_DEVICE, mixed_port).await
     }
     .await;
-    match tun_result {
-        Ok(()) => (false, None),
-        Err(err) => {
-            rollback_tun_routing().await;
-            (true, Some(format!("TUN rollback -> local fallback: {err}")))
-        }
+    if let Err(err) = tun_result {
+        rollback_tun_routing().await;
+        return Err(err.to_string());
     }
+    Ok(())
 }
 
 pub(super) async fn replay_selected_nodes(
@@ -208,12 +198,12 @@ mod tests {
         fs::write(&src_file, b"v1-data").expect("write v1");
 
         // 1. Missing destination gets seeded.
-        seed_bundled_geodata(&mod_bin, &work_dir);
+        seed_bundled_geodata(Some(&geo_src), &work_dir);
         assert_eq!(fs::read(&dst_file).expect("read seeded"), b"v1-data");
 
         // 2. Size change triggers atomic update.
         fs::write(&src_file, b"v2-longer-data").expect("write v2");
-        seed_bundled_geodata(&mod_bin, &work_dir);
+        seed_bundled_geodata(Some(&geo_src), &work_dir);
         assert_eq!(fs::read(&dst_file).expect("read v2"), b"v2-longer-data");
 
         // 3. Newer source mtime with same length triggers atomic update.
@@ -225,7 +215,7 @@ mod tests {
             .set_modified(older)
             .expect("set older mtime");
         fs::write(&src_file, b"v3-same-length").expect("write v3");
-        seed_bundled_geodata(&mod_bin, &work_dir);
+        seed_bundled_geodata(Some(&geo_src), &work_dir);
         assert_eq!(fs::read(&dst_file).expect("read v3"), b"v3-same-length");
 
         let _ = fs::remove_dir_all(&root);

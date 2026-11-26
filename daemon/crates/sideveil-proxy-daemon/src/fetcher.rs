@@ -1,7 +1,7 @@
 //! Async HTTP subscription fetcher using a shared client, ClashMeta User-Agent,
 //! redirect URL re-validation, streaming response byte-cap, and `SO_MARK` direct-bypass recovery.
 
-mod bypass_relay;
+pub(crate) mod bypass_relay;
 #[cfg(test)]
 mod tests;
 

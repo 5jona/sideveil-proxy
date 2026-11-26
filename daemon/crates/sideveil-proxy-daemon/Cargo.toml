@@ -6,9 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+base64.workspace = true
+flate2.workspace = true
 libc.workspace = true
 proxy-core = { path = "../proxy-core" }
 reqwest.workspace = true
+ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sideveil-plugin-sdk.workspace = true

@@ -1,7 +1,7 @@
 /**
  * Top status bar card displaying active subscription, derived run state badge, master switch,
- * traffic mode selector, live throughput/connections strip, TUN-gated foreground app split-tunnel
- * chip, and consolidated fallback/crash/smart-pause/subscription banners.
+ * traffic mode selector, live throughput/connections strip, foreground app split-tunnel chip,
+ * and consolidated crash/subscription alert banners.
  */
 
 import {
@@ -19,7 +19,6 @@ import {
   ArrowDown,
   ArrowUp,
   Layers,
-  RotateCw,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -30,7 +29,6 @@ import { formatSpeed } from '../formatters.ts';
 import {
   buildStatusAlertBanner,
   describeRunState,
-  isEffectiveTunMode,
   type SubscriptionHealthAlert,
 } from '../statusHelpers.ts';
 import type {
@@ -38,7 +36,6 @@ import type {
   ProxyMode,
   ProxyStatusResponse,
   ProxyTrafficResponse,
-  SmartToggleRuntimeState,
 } from '../types.ts';
 
 const PROXY_MODE_OPTIONS: readonly SegmentedControlOption<ProxyMode>[] = [
@@ -50,11 +47,12 @@ const PROXY_MODE_OPTIONS: readonly SegmentedControlOption<ProxyMode>[] = [
 /** Props for {@link StatusBarCard}. */
 export interface StatusBarCardProps {
   status: ProxyStatusResponse;
-  smartState?: SmartToggleRuntimeState | null;
   activeSubscriptionName: string | null;
   subscriptionAlert?: SubscriptionHealthAlert | null;
   hasSubscription?: boolean;
   busy?: boolean;
+  compact?: boolean;
+  showCoreVersion?: boolean;
   traffic?: ProxyTrafficResponse | null;
   closingConnections?: boolean;
   foregroundPackage?: string | null;
@@ -62,7 +60,6 @@ export interface StatusBarCardProps {
   savingAppRouting?: boolean;
   onToggleEnabled: (enabled: boolean) => void;
   onChangeProxyMode: (mode: ProxyMode) => void;
-  onRetryTun?: () => void;
   onOpenDiagnostics?: () => void;
   onGoToSubscriptions?: () => void;
   onCloseConnections?: () => Promise<void> | void;
@@ -70,15 +67,16 @@ export interface StatusBarCardProps {
 }
 
 /**
- * Renders the primary proxy control summary card at the top of the 344dp drawer.
+ * Renders the primary proxy control summary card shared by SideVeil Drawer and KernelSU Manager.
  */
 export function StatusBarCard({
   status,
-  smartState = null,
   activeSubscriptionName,
   subscriptionAlert = null,
   hasSubscription,
   busy = false,
+  compact = false,
+  showCoreVersion = false,
   traffic = null,
   closingConnections = false,
   foregroundPackage = null,
@@ -86,32 +84,31 @@ export function StatusBarCard({
   savingAppRouting = false,
   onToggleEnabled,
   onChangeProxyMode,
-  onRetryTun,
   onOpenDiagnostics,
   onGoToSubscriptions,
   onCloseConnections,
   onToggleAppPackage,
 }: StatusBarCardProps) {
   const effectiveHasSubscription = hasSubscription ?? status.activeSubscriptionId != null;
-  const presentation = describeRunState(status, smartState);
-  const alertBanner = buildStatusAlertBanner(status, smartState);
-  const showForegroundRouting =
-    Boolean(foregroundPackage && onToggleAppPackage) && isEffectiveTunMode(status);
+  const presentation = describeRunState(status);
+  const alertBanner = buildStatusAlertBanner(status);
+  const showForegroundRouting = Boolean(foregroundPackage && onToggleAppPackage);
   const fgRouted =
     foregroundPackage && appRouting ? isPackageRouted(appRouting, foregroundPackage) : true;
 
   return (
-    <div className="flex flex-col gap-2">
-      <Card className="flex flex-col gap-2 p-3">
-        <div className="flex items-center justify-between gap-2.5">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+    <div className={cn('flex flex-col', compact ? 'gap-1.5' : 'gap-2')}>
+      <Card className={cn('flex flex-col', compact ? 'gap-2 p-2.5' : 'gap-2.5 p-3')}>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <div
-              className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[var(--accent-soft)] text-[var(--accent)]"
+              className={cn(
+                'flex shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[var(--accent-soft)] text-[var(--accent)]',
+                compact ? 'size-7' : 'size-8',
+              )}
               aria-hidden="true"
             >
-              {!status.coreAvailable ||
-              presentation.runState === 'fallback' ||
-              presentation.runState === 'crashed' ? (
+              {!status.coreAvailable || presentation.runState === 'crashed' ? (
                 <ShieldAlert className="size-4" />
               ) : status.running ? (
                 <ShieldCheck className="size-4" />
@@ -120,13 +117,18 @@ export function StatusBarCard({
               )}
             </div>
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
-                  {activeSubscriptionName ?? '未激活订阅'}
+                  {activeSubscriptionName ?? '未选择订阅'}
                 </span>
                 <Badge variant={presentation.badgeVariant} dot pulse={presentation.pulse}>
                   {presentation.badgeLabel}
                 </Badge>
+                {showCoreVersion && status.coreVersion ? (
+                  <Badge variant="neutral" className="font-mono text-[10px]">
+                    {status.coreVersion}
+                  </Badge>
+                ) : null}
               </div>
               <p className="mt-0.5 truncate text-[11px] text-[var(--text-secondary)]">
                 {presentation.routingSubtitle}
@@ -136,9 +138,11 @@ export function StatusBarCard({
 
           <Switch
             checked={status.running}
-            disabled={busy || !effectiveHasSubscription}
+            disabled={
+              busy || (!status.running && (!status.coreAvailable || !effectiveHasSubscription))
+            }
             onCheckedChange={onToggleEnabled}
-            aria-label="代理总开关"
+            aria-label={status.running ? '关闭代理总开关' : '开启代理总开关'}
           />
         </div>
 
@@ -148,11 +152,16 @@ export function StatusBarCard({
           onValueChange={onChangeProxyMode}
           size="sm"
           fullWidth
-          ariaLabel="代理模式切换"
+          ariaLabel="代理分流模式切换"
         />
 
         {status.running ? (
-          <div className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-1.5">
+          <div
+            className={cn(
+              'flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--surface-elevated)]',
+              compact ? 'px-2 py-1' : 'px-2.5 py-1.5',
+            )}
+          >
             <div className="flex min-w-0 flex-1 items-center gap-2 text-[11px] text-[var(--text-secondary)] tabular-nums">
               <span className="inline-flex shrink-0 items-center gap-0.5 text-[var(--text-primary)]">
                 <ArrowUp className="size-3 text-[var(--accent)]" aria-hidden="true" />
@@ -212,26 +221,15 @@ export function StatusBarCard({
           title={alertBanner.title}
           description={alertBanner.description}
           action={
-            alertBanner.canRetryTun && onRetryTun ? (
+            alertBanner.canOpenDiagnostics && onOpenDiagnostics ? (
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={busy}
-                aria-label="重新尝试启用 TUN 透明接管"
-                onClick={onRetryTun}
-              >
-                <RotateCw className="size-3" />
-                <span>重试 TUN</span>
-              </Button>
-            ) : alertBanner.canOpenDiagnostics && onOpenDiagnostics ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                aria-label="打开连通性诊断页面"
+                aria-label="打开网络测试页面排查"
                 onClick={onOpenDiagnostics}
               >
                 <Activity className="size-3" />
-                <span>查看诊断</span>
+                <span>去排查</span>
               </Button>
             ) : undefined
           }

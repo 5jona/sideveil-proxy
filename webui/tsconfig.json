@@ -16,5 +16,5 @@
     "resolveJsonModule": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "main.tsx"]
+  "include": ["src", "main.tsx", "webroot"]
 }

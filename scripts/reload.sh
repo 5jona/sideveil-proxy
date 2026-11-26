@@ -44,18 +44,7 @@ trap cleanup EXIT
 
 usage() {
     cat <<'EOF'
-Usage: ./scripts/reload.sh [options] [ssh-target]
-
-Options:
-  --ssh <host|user@host>  Deploy and reload over Strata container SSH (host-exec)
-  --ssh-port <port>       SSH port (default: 2222 or $STRATA_SSH_PORT)
-  --adb <serial>          Deploy via ADB serial (isolated SSH forward or su fallback;
-                          default env: $STRATA_ADB_SERIAL)
-  --local                 Deploy locally on-device (via host-exec or Android root)
-  --skip-build            Skip local build/check steps
-  --webui-only            Deploy only WebUI frontend and plugin manifest
-  --daemon-only           Deploy only sideveil-proxy-daemon binary and supervisor
-  -h, --help              Show this help message
+Usage: ./scripts/reload.sh [--ssh <host>] [--ssh-port <port>] [--adb <serial>] [--local] [--skip-build] [--webui-only|--daemon-only]
 EOF
 }
 
@@ -74,46 +63,24 @@ while [ "$#" -gt 0 ]; do
 done
 
 if [ "$LOCAL_MODE" -eq 0 ] && [ -z "$SSH_TARGET" ] && [ -z "$ADB_SERIAL" ]; then
-    if [ -n "${STRATA_ADB_SERIAL:-}" ]; then
-        ADB_SERIAL="${STRATA_ADB_SERIAL}"
-    elif [ -x /usr/local/bin/host-exec ]; then
-        LOCAL_MODE=1
-        LOCAL_TRANSPORT="host-exec"
-    elif [ -x /system/bin/getprop ] && [ "$(id -u)" -eq 0 ]; then
-        LOCAL_MODE=1
-        LOCAL_TRANSPORT="local"
-    else
-        echo "[!] Error: Specify --ssh <target>, --adb <serial> (or STRATA_SSH_HOST / STRATA_ADB_SERIAL), or --local." >&2
-        exit 1
-    fi
+    if [ -n "${STRATA_ADB_SERIAL:-}" ]; then ADB_SERIAL="${STRATA_ADB_SERIAL}"
+    elif [ -x /usr/local/bin/host-exec ]; then LOCAL_MODE=1; LOCAL_TRANSPORT="host-exec"
+    elif [ -x /system/bin/getprop ] && [ "$(id -u)" -eq 0 ]; then LOCAL_MODE=1; LOCAL_TRANSPORT="local"
+    else echo "[!] Error: Specify --ssh <target>, --adb <serial>, or --local." >&2; exit 1; fi
 elif [ "$LOCAL_MODE" -eq 1 ]; then
-    if [ -x /usr/local/bin/host-exec ]; then
-        LOCAL_TRANSPORT="host-exec"
-    elif [ -x /system/bin/getprop ] && [ "$(id -u)" -eq 0 ]; then
-        LOCAL_TRANSPORT="local"
-    else
-        echo "[!] Error: --local requires on-device host-exec or Android root." >&2
-        exit 1
-    fi
+    if [ -x /usr/local/bin/host-exec ]; then LOCAL_TRANSPORT="host-exec"
+    elif [ -x /system/bin/getprop ] && [ "$(id -u)" -eq 0 ]; then LOCAL_TRANSPORT="local"
+    else echo "[!] Error: --local requires on-device host-exec or Android root." >&2; exit 1; fi
 fi
 
 if [ "$LOCAL_MODE" -eq 1 ]; then
     TRANSPORT="local"
 elif [ -n "$ADB_SERIAL" ]; then
     ADB_LOCAL_PORT="$(adb -s "${ADB_SERIAL}" forward tcp:0 "tcp:${SSH_PORT}" 2>/dev/null | tr -d '\r\n' || true)"
-    if [[ "${ADB_LOCAL_PORT}" =~ ^[0-9]+$ ]] && ssh \
-        -p "${ADB_LOCAL_PORT}" \
-        -o BatchMode=yes \
-        -o ConnectTimeout=4 \
-        -o StrictHostKeyChecking=no \
-        -o UserKnownHostsFile=/dev/null \
-        -o LogLevel=ERROR \
-        root@127.0.0.1 true >/dev/null 2>&1; then
+    if [[ "${ADB_LOCAL_PORT}" =~ ^[0-9]+$ ]] && ssh -p "${ADB_LOCAL_PORT}" -o BatchMode=yes -o ConnectTimeout=4 \
+        -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 true >/dev/null 2>&1; then
         echo "[*] Using isolated ADB forward (${ADB_SERIAL} -> 127.0.0.1:${ADB_LOCAL_PORT})..."
-        TRANSPORT="ssh"
-        SSH_TARGET="root@127.0.0.1"
-        SSH_PORT="${ADB_LOCAL_PORT}"
-        ADB_SSH_ISOLATED=1
+        TRANSPORT="ssh"; SSH_TARGET="root@127.0.0.1"; SSH_PORT="${ADB_LOCAL_PORT}"; ADB_SSH_ISOLATED=1
     else
         echo "[*] Container SSH unavailable over ADB forward; falling back to adb -s ${ADB_SERIAL} su..."
         TRANSPORT="adb"
@@ -123,31 +90,14 @@ else
 fi
 
 if [ "$TRANSPORT" = "ssh" ]; then
-    if [[ "$SSH_TARGET" != *@* ]]; then
-        SSH_TARGET="root@${SSH_TARGET}"
-    fi
+    [[ "$SSH_TARGET" != *@* ]] && SSH_TARGET="root@${SSH_TARGET}"
     SSH_CONTROL_DIR="${XDG_RUNTIME_DIR:-/tmp}/sideveil-proxy-ssh-$(id -u)"
-    mkdir -p "${SSH_CONTROL_DIR}"
-    chmod 0700 "${SSH_CONTROL_DIR}"
-    SSH_OPTS=(
-        -p "${SSH_PORT}"
-        -o BatchMode=yes
-        -o ConnectTimeout=6
-        -o ControlMaster=auto
-        -o ControlPersist=60
-    )
+    mkdir -p "${SSH_CONTROL_DIR}" && chmod 0700 "${SSH_CONTROL_DIR}"
+    SSH_OPTS=(-p "${SSH_PORT}" -o BatchMode=yes -o ConnectTimeout=6 -o ControlMaster=auto -o ControlPersist=60)
     if [ "${ADB_SSH_ISOLATED}" -eq 1 ]; then
-        SSH_OPTS+=(
-            -o StrictHostKeyChecking=no
-            -o UserKnownHostsFile=/dev/null
-            -o LogLevel=ERROR
-            -o "ControlPath=${SSH_CONTROL_DIR}/ctrl-adb-$$-%r@%h:%p"
-        )
+        SSH_OPTS+=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o "ControlPath=${SSH_CONTROL_DIR}/ctrl-adb-$$-%r@%h:%p")
     else
-        SSH_OPTS+=(
-            -o StrictHostKeyChecking=accept-new
-            -o "ControlPath=${SSH_CONTROL_DIR}/ctrl-%r@%h:%p"
-        )
+        SSH_OPTS+=(-o StrictHostKeyChecking=accept-new -o "ControlPath=${SSH_CONTROL_DIR}/ctrl-%r@%h:%p")
     fi
 fi
 
@@ -256,6 +206,11 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
         chmod 0755 "${STAGE_OUT_DIR}/bin/sideveil-proxy-daemon"
     fi
 
+    if [ "$DEPLOY_MODE" = "full" ] && [ ! -f "${STAGE_OUT_DIR}/bin/mihomo" ]; then
+        echo "[*] Preparing Mihomo binary..."
+        "${SCRIPT_DIR}/fetch-mihomo.sh"
+    fi
+
     if [ "$DEPLOY_MODE" = "full" ] || [ "$DEPLOY_MODE" = "webui" ]; then
         echo "[*] Building WebUI bundle..."
         (
@@ -287,13 +242,25 @@ if [ "$DEPLOY_MODE" = "full" ] || [ "$DEPLOY_MODE" = "webui" ]; then
 
     echo "[*] Triggering SideVeil plugin reload..."
     exec_remote "if [ -x /data/adb/modules/sideveil/bin/sideveil-ctl ]; then /data/adb/modules/sideveil/bin/sideveil-ctl plugins reload 2>/dev/null || true; /data/adb/modules/sideveil/bin/sideveil-ctl plugins grant sideveil.proxy --all-pending >/dev/null 2>&1 || true; else am force-stop pochita.sideveil.host 2>/dev/null || true; fi"
+
+    if [ ! -f "${STAGE_OUT_DIR}/webroot/index.html" ]; then
+        echo "[!] Error: Missing KernelSU WebUI build at ${STAGE_OUT_DIR}/webroot/index.html" >&2
+        exit 1
+    fi
+    echo "[*] Deploying KernelSU WebUI to ${REMOTE_MOD_DIR}/webroot..."
+    push_dir "${STAGE_OUT_DIR}/webroot" "${REMOTE_MOD_DIR}/webroot"
+    exec_remote "chown -R 0:0 '${REMOTE_MOD_DIR}/webroot' && find '${REMOTE_MOD_DIR}/webroot' -type d -exec chmod 0755 {} + && find '${REMOTE_MOD_DIR}/webroot' -type f -exec chmod 0644 {} +"
 fi
 
-# 3. Deploy Daemon & Restart Supervisor
+# 4. Deploy Daemon & Restart Supervisor
 if [ "$DEPLOY_MODE" = "full" ] || [ "$DEPLOY_MODE" = "daemon" ]; then
     echo "[*] Deploying service.sh and sideveil-proxy-daemon to ${REMOTE_MOD_DIR}..."
     push_file "${MODULE_DIR}/service.sh" "${REMOTE_MOD_DIR}/service.sh" 0755
     push_file "${STAGE_OUT_DIR}/bin/sideveil-proxy-daemon" "${REMOTE_MOD_DIR}/bin/sideveil-proxy-daemon" 0755
+    if [ "$DEPLOY_MODE" = "full" ] && [ -f "${STAGE_OUT_DIR}/bin/mihomo" ]; then
+        echo "[*] Deploying Mihomo core to ${REMOTE_MOD_DIR}/bin/mihomo..."
+        push_file "${STAGE_OUT_DIR}/bin/mihomo" "${REMOTE_MOD_DIR}/bin/mihomo" 0755
+    fi
     if [ -d "${STAGE_OUT_DIR}/geodata" ] && [ -n "$(ls -A "${STAGE_OUT_DIR}/geodata" 2>/dev/null)" ]; then
         echo "[*] Deploying GeoData to ${REMOTE_MOD_DIR}/geodata..."
         push_dir "${STAGE_OUT_DIR}/geodata" "${REMOTE_MOD_DIR}/geodata"
@@ -303,10 +270,26 @@ if [ "$DEPLOY_MODE" = "full" ] || [ "$DEPLOY_MODE" = "daemon" ]; then
     echo "[*] Restarting SideVeil Proxy supervisor in root cgroup..."
     exec_remote "mkdir -p '${REMOTE_DATA_DIR}' && chown 0:0 '${REMOTE_DATA_DIR}' && chmod 0700 '${REMOTE_DATA_DIR}'"
     RESTART_CMD="$(cat <<EOF
+OLD_PID="\$(pgrep -f 'sideveil-proxy-daemon --hub-socket' | head -n 1 2>/dev/null || true)"
 for cg in /sys/fs/cgroup/cgroup.procs /dev/cpuctl/cgroup.procs /dev/cpuset/cgroup.procs; do
     [ -w "\$cg" ] && printf '%s\n' "\$\$" > "\$cg" 2>/dev/null || true
 done
 nohup /system/bin/sh "${REMOTE_MOD_DIR}/service.sh" --now >/dev/null 2>&1 </dev/null &
+step=0
+while [ "\$step" -lt 24 ]; do
+    sleep 0.5
+    CUR_PID="\$(pgrep -f 'sideveil-proxy-daemon --hub-socket' | head -n 1 2>/dev/null || true)"
+    if [ -n "\$CUR_PID" ] && [ "\$CUR_PID" != "\$OLD_PID" ] \
+        && [ -S /data/adb/sideveil/run/sideveil-proxy.sock ] \
+        && "${REMOTE_MOD_DIR}/bin/sideveil-proxy-daemon" rpc proxy.getStatus --params '{}' >/dev/null 2>&1; then
+        echo "[*] Daemon control socket ready (pid=\${CUR_PID})."
+        exit 0
+    fi
+    step=\$((step + 1))
+done
+echo "[!] Error: sideveil-proxy.sock not ready within 12s." >&2
+tail -n 30 /data/adb/sideveil/run/sideveil-proxy-daemon.log >&2 2>/dev/null || true
+exit 1
 EOF
 )"
     exec_remote "${RESTART_CMD}"

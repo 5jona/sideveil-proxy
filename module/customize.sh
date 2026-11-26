@@ -31,6 +31,10 @@ if [ -d "$MODPATH/geodata" ]; then
     find "$MODPATH/geodata" -type f -exec chmod 0644 {} +
 fi
 
+if [ -d "$MODPATH/webroot" ]; then
+    set_perm_recursive "$MODPATH/webroot" 0 0 0755 0644
+fi
+
 PLUGIN_TARGET="/data/system/sideveil/plugins/sideveil.proxy"
 DATA_TARGET="/data/system/sideveil/data/sideveil.proxy"
 

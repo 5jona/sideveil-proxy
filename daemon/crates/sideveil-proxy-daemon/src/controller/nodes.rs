@@ -5,7 +5,7 @@ use std::sync::Arc;
 use proxy_core::groups::{extract_group_order, parse_static_groups_for_mode};
 use proxy_core::rpc::{
     NodesListResponse, SelectNodeParams, SelectNodeResponse, SetAutoUpdateParams, SetEnabledParams,
-    SetModeParams, SetRoutingModeParams, TestDelayParams, TestDelayResponse, TestGroupDelayParams,
+    SetModeParams, TestDelayParams, TestDelayResponse, TestGroupDelayParams,
     TestGroupDelayResponse,
 };
 use proxy_core::state::load_subscription_yaml;
@@ -48,10 +48,7 @@ impl ProxyController {
         let s = self
             .mutate_state(|g| {
                 g.state.enabled = false;
-                g.fallback_active = false;
                 g.last_error = None;
-                g.manual_override = true;
-                g.smart_state.auto_paused = false;
             })
             .await;
         self.persist_state_logged(s, ctx).await;
@@ -83,8 +80,6 @@ impl ProxyController {
         let s = self
             .mutate_state(|g| {
                 g.state.enabled = true;
-                g.manual_override = true;
-                g.smart_state.auto_paused = false;
             })
             .await;
         self.persist_state(s).await?;
@@ -135,38 +130,6 @@ impl ProxyController {
         let status = self.get_status().await;
         self.emit_status(&status);
         self.emit_current_groups().await;
-        Ok(to_value(&status))
-    }
-
-    /// Handles `proxy.setRoutingMode` by updating `tun`/`local` mode and restarting Mihomo if active.
-    pub(super) async fn rpc_set_routing_mode(
-        self: &Arc<Self>,
-        params: Value,
-    ) -> ControllerResult<Value> {
-        let p: SetRoutingModeParams = parse_params(params)?;
-        let life = self.lifecycle_lock.lock().await;
-        let (s, was_running) = {
-            let mut g = self.inner.lock().await;
-            g.state.routing_mode = p.routing_mode;
-            g.fallback_active = false;
-            (g.state.clone(), g.proc.is_some())
-        };
-        self.persist_state(s).await?;
-        if was_running {
-            self.stop_core_locked(&life).await;
-            if let Err(err) = self.start_core_locked(&life).await {
-                let msg = err.to_string();
-                self.inner.lock().await.last_error = Some(msg);
-                let status = self.get_status().await;
-                drop(life);
-                self.emit_status(&status);
-                self.emit_current_groups().await;
-                return Err(err);
-            }
-        }
-        let status = self.get_status().await;
-        drop(life);
-        self.emit_status(&status);
         Ok(to_value(&status))
     }
 
@@ -305,13 +268,15 @@ impl ProxyController {
         }))
     }
 
-    /// Handles `nodes.testGroupDelay` by probing all nodes in a strategy group concurrently via Mihomo.
+    /// Handles `nodes.testGroupDelay` by probing strategy group members with bounded concurrency.
     pub(super) async fn rpc_test_group_delay(&self, params: Value) -> ControllerResult<Value> {
         let p: TestGroupDelayParams = parse_params(params)?;
         let (url, timeout_ms) = resolve_delay_probe_args(p.url.as_deref(), p.timeout_ms)?;
         let api = self.inner.lock().await.api.clone();
         let client = api.ok_or(ControllerError::CoreNotRunning)?;
-        let delays = client.test_group_delay(&p.group, url, timeout_ms).await?;
+        let delays = client
+            .test_group_delay_batched(&p.group, url, timeout_ms)
+            .await?;
         self.emit_current_groups().await;
         Ok(to_value(&TestGroupDelayResponse {
             group: p.group,

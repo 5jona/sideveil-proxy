@@ -45,7 +45,6 @@ fn atomic_state_and_yaml_round_trip() {
     let state = PersistedState {
         enabled: true,
         proxy_mode: ProxyMode::Global,
-        routing_mode: RoutingMode::Local,
         mixed_port: 7891,
         auto_update_hours: 12,
         active_subscription_id: Some(sub.id.clone()),
@@ -55,7 +54,6 @@ fn atomic_state_and_yaml_round_trip() {
             mixed_port: 7891,
             ..ProxyAdvancedConfig::default()
         },
-        smart_toggle: SmartToggleConfig::default(),
         app_routing: AppRoutingConfig::default(),
     };
 
@@ -120,60 +118,49 @@ fn to_summary_redacts_url() {
 }
 
 #[test]
-fn legacy_state_migrates_defaults_and_sanitizes_bounds() {
+fn legacy_state_ignores_removed_fields_and_sanitizes_bounds() {
     let dir = temp_test_dir();
     let legacy_json = r#"{
         "enabled": true,
         "proxyMode": "rule",
-        "routingMode": "tun",
+        "routingMode": "local",
         "mixedPort": 7895,
-        "autoUpdateHours": 6
+        "autoUpdateHours": 6,
+        "smartToggle": {
+            "enabled": true,
+            "trustedSsids": ["HomeWifi-5G"],
+            "probeOpenclash": true,
+            "openclashPort": 9090,
+            "autoDisableOnLan": true,
+            "autoEnableOutsideLan": true
+        }
     }"#;
     fs::write(dir.join(STATE_FILE_NAME), legacy_json).expect("write legacy state");
     let loaded = load_state(&dir).expect("load legacy state");
+    assert!(loaded.enabled);
+    assert_eq!(loaded.proxy_mode, ProxyMode::Rule);
     assert_eq!(loaded.mixed_port, 7895);
     assert_eq!(loaded.advanced.mixed_port, 7895);
     assert_eq!(loaded.advanced.tun_stack, crate::types::TunStack::Mixed);
     assert!(loaded.advanced.sniff_enabled);
     assert_eq!(loaded.advanced.quic_mode, crate::types::QuicMode::Reject);
     assert_eq!(loaded.app_routing.mode, crate::types::AppRoutingMode::Off);
-    assert!(!loaded.smart_toggle.enabled);
-    assert_eq!(
-        loaded.smart_toggle.openclash_port,
-        crate::DEFAULT_OPENCLASH_PORT
-    );
+
+    // Re-saving drops legacy removed fields cleanly.
+    save_state(&dir, &loaded).expect("resave migrated state");
+    let resaved = fs::read_to_string(dir.join(STATE_FILE_NAME)).expect("read resaved");
+    assert!(!resaved.contains("routingMode"));
+    assert!(!resaved.contains("smartToggle"));
 
     let mut dirty = PersistedState {
         advanced: ProxyAdvancedConfig {
             mixed_port: 80,
             ..ProxyAdvancedConfig::default()
         },
-        smart_toggle: SmartToggleConfig {
-            enabled: true,
-            trusted_ssids: vec![
-                "  HomeWifi-5G  ".to_owned(),
-                String::new(),
-                "   ".to_owned(),
-                "HomeWifi-5G".to_owned(),
-                "Lab-LAN".to_owned(),
-            ],
-            probe_openclash: true,
-            openclash_port: 0,
-            auto_disable_on_lan: true,
-            auto_enable_outside_lan: true,
-        },
         ..PersistedState::default()
     };
     dirty.sanitize();
     assert_eq!(dirty.mixed_port, 1024);
     assert_eq!(dirty.advanced.mixed_port, 1024);
-    assert_eq!(
-        dirty.smart_toggle.openclash_port,
-        crate::DEFAULT_OPENCLASH_PORT
-    );
-    assert_eq!(
-        dirty.smart_toggle.trusted_ssids,
-        vec!["HomeWifi-5G".to_owned(), "Lab-LAN".to_owned()]
-    );
     let _ = fs::remove_dir_all(&dir);
 }

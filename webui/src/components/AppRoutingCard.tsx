@@ -1,6 +1,6 @@
 /**
  * Per-application split-tunneling configuration card (`off` / `bypass` / `allowlist`)
- * with 1-tap foreground app addition, empty-allowlist guard, and removable package chips.
+ * for pure TUN transparent proxy mode.
  */
 
 import { Badge, Button, Card, Input, SegmentedControl, StatusBanner } from '@gojona/ui';
@@ -17,29 +17,28 @@ function modeSummary(mode: AppRoutingMode): {
 } {
   if (mode === 'bypass') {
     return {
-      badge: '黑名单直连',
+      badge: '排除直连',
       variant: 'accent',
-      hint: '列表中的应用将绕过 TUN 透明代理走直连，其余应用正常代理。',
+      hint: '下方列表中的应用将不经过代理直接联网，其余应用正常代理。',
     };
   }
   if (mode === 'allowlist') {
     return {
-      badge: '白名单代理',
+      badge: '仅代理选中',
       variant: 'warning',
-      hint: '仅列表中的应用走代理，其余所有系统与第三方应用均直接联网。',
+      hint: '仅下方列表中的应用走代理，手机其余所有应用均直接联网。',
     };
   }
   return {
-    badge: '全局所有应用',
+    badge: '全部应用',
     variant: 'neutral',
-    hint: '当前未启用分应用分流，所有应用统一按上方代理模式路由。',
+    hint: '当前未单独排除应用，手机所有应用统一按上方代理模式联网。',
   };
 }
 
 /** Props for {@link AppRoutingCard}. */
 export interface AppRoutingCardProps {
   appRouting: AppRoutingConfig;
-  tunEffective?: boolean;
   foregroundPackage?: string | null;
   busy?: boolean;
   saving?: boolean;
@@ -51,7 +50,6 @@ export interface AppRoutingCardProps {
  */
 export function AppRoutingCard({
   appRouting,
-  tunEffective = true,
   foregroundPackage = null,
   busy = false,
   saving = false,
@@ -70,24 +68,24 @@ export function AppRoutingCard({
     if (mode === appRouting.mode || disabled) return;
     const label =
       mode === 'off'
-        ? '已关闭分应用分流（全局所有应用）'
+        ? '已切换为全部应用走代理'
         : mode === 'bypass'
-          ? '已切换至绕过模式（黑名单直连）'
-          : '已切换至白名单模式（仅代理选中）';
+          ? '已切换为排除列表直连'
+          : '已切换为仅代理选中应用';
     void onSetAppRouting({ mode, packages: appRouting.packages }, label);
   };
 
   const addPackageInternal = (pkg: string) => {
     const nextMode: AppRoutingMode = appRouting.mode === 'off' ? 'bypass' : appRouting.mode;
     const nextPackages = [...appRouting.packages, pkg];
-    void onSetAppRouting({ mode: nextMode, packages: nextPackages }, `已添加 ${pkg} 至分流列表`);
+    void onSetAppRouting({ mode: nextMode, packages: nextPackages }, `已添加 ${pkg} 到应用列表`);
   };
 
   const handleAddPackage = () => {
     const trimmed = pkgInput.trim();
     if (!trimmed) return;
     if (!isValidPackageName(trimmed)) {
-      setPkgError('请输入标准 Android 包名（如 com.example.bank）');
+      setPkgError('请输入标准 Android 应用包名（如 com.example.bank）');
       return;
     }
     if (appRouting.packages.includes(trimmed)) {
@@ -104,25 +102,27 @@ export function AppRoutingCard({
     const nextPackages = appRouting.packages.filter((pkg) => pkg !== target);
     void onSetAppRouting(
       { mode: appRouting.mode, packages: nextPackages },
-      `已从分流列表移除 ${target}`,
+      `已从应用列表移除 ${target}`,
     );
   };
 
   return (
-    <Card className="flex flex-col gap-2.5 p-3">
+    <Card className="flex flex-col gap-2.5 p-3.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Layers className="size-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
           <div className="min-w-0">
             <span className="block truncate text-xs font-semibold text-[var(--text-primary)]">
-              分应用分流
+              分应用代理
             </span>
             <p className="truncate text-[11px] text-[var(--text-secondary)]">
-              按 Android 包名控制代理或直连
+              指定某些 App 绕过代理或仅代理指定 App
             </p>
           </div>
         </div>
-        <Badge variant={meta.variant}>{meta.badge}</Badge>
+        <Badge variant={meta.variant} className="shrink-0">
+          {meta.badge}
+        </Badge>
       </div>
 
       <SegmentedControl
@@ -131,24 +131,16 @@ export function AppRoutingCard({
         onValueChange={handleModeChange}
         size="sm"
         fullWidth
-        ariaLabel="分应用分流模式选择"
+        ariaLabel="分应用代理模式选择"
       />
 
       <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">{meta.hint}</p>
 
-      {!tunEffective && appRouting.mode !== 'off' ? (
-        <StatusBanner
-          tone="warning"
-          title="当前未处于 TUN 透明接管模式"
-          description="分应用分流依赖内核 TUN 规则；在纯本地端口或降级模式下不会拦截应用流量。"
-        />
-      ) : null}
-
       {appRouting.mode === 'allowlist' && appRouting.packages.length === 0 ? (
         <StatusBanner
           tone="warning"
-          title="白名单列表为空（全机应用均不走代理）"
-          description="请添加至少一个需要走代理的应用包名，或切换回「绕过直连 / 关闭」模式。"
+          title="尚未添加需要代理的应用"
+          description="当前列表为空，所有应用都会直接联网；请添加至少一个包名，或切回「全部应用 / 排除直连」。"
         />
       ) : null}
 
@@ -213,7 +205,7 @@ export function AppRoutingCard({
           {appRouting.packages.map((pkg) => (
             <li
               key={pkg}
-              className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-elevated)] py-0.5 pr-1 pl-2.5 text-[11px] text-[var(--text-primary)]"
+              className="inline-flex max-w-full items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-elevated)] py-1 pr-1.5 pl-2.5 text-[11px] text-[var(--text-primary)]"
             >
               <span className="truncate font-mono" title={pkg}>
                 {pkg}
@@ -223,7 +215,7 @@ export function AppRoutingCard({
                 disabled={disabled}
                 aria-label={`移除应用 ${pkg}`}
                 onClick={() => handleRemovePackage(pkg)}
-                className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-card)] hover:text-[var(--danger)] disabled:opacity-50"
+                className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--surface-card)] hover:text-[var(--danger)] disabled:opacity-50"
               >
                 <X className="size-3" />
               </button>
@@ -232,7 +224,7 @@ export function AppRoutingCard({
         </ul>
       ) : (
         <p className="text-[11px] text-[var(--text-secondary)]">
-          暂无已配置包名。添加包名后在 TUN「绕过直连」或「仅代理选中」模式下立即热生效。
+          暂无已添加包名，添加后在「排除直连」或「仅代理选中」模式下立即生效。
         </p>
       )}
     </Card>

@@ -12,16 +12,22 @@ const ERROR_MESSAGE_RULES: readonly [RegExp, (match: RegExpExecArray) => string]
     /mihomo api returned status (?:502|503|504|408)|error occurred in the delay test/i,
     () => '节点连接超时或不可达',
   ],
-  [/timed?\s*out|timeout/i, () => '操作超时，请检查网络或内核状态'],
+  [/timed?\s*out|timeout/i, () => '操作超时，请检查网络或代理状态'],
   [/no active subscription/i, () => '请先导入并启用订阅后再启动代理'],
-  [/proxy core is not running|core is not running/i, () => '代理尚未启动，请先启动代理'],
+  [/proxy core is not running|core is not running/i, () => '代理尚未启动，请先开启代理'],
   [/mihomo binary not found/i, () => '未找到 Mihomo 内核文件，请检查模块安装'],
   [/external controller did not become ready/i, () => 'Mihomo 内核启动超时，请检查订阅或端口冲突'],
-  [/failed to spawn mihomo/i, () => 'Mihomo 内核进程启动失败'],
-  [/tun rollback\s*->\s*local fallback/i, () => 'TUN 透明接管异常，已自动降级为本地混合端口'],
+  [/failed to spawn mihomo/i, () => 'Mihomo 内核启动失败，请检查内核文件权限'],
+  [/update.*already in progress/i, () => '内核更新正在进行中，请等待当前任务完成'],
+  [/sha256|checksum mismatch|integrity/i, () => '内核安装包校验失败，已自动取消更新'],
+  [/no backup|backup.*not found/i, () => '暂无可回退的上一版本内核备份'],
+  [
+    /release.*not found|github api|failed to fetch release/i,
+    () => '检查内核版本失败，请检查网络或尝试开启代理/镜像加速',
+  ],
   [/subscription removed during refresh/i, () => '订阅在刷新过程中已被移除'],
   [/subscription not found/i, () => '未找到对应的订阅配置'],
-  [/local yaml subscription has no remote url/i, () => '离线粘贴订阅未绑定远程链接，无法在线刷新'],
+  [/local yaml subscription has no remote url/i, () => '离线粘贴的订阅没有远程链接，无法在线刷新'],
   [/subscription name (?:is required|cannot be empty)/i, () => '订阅名称不能为空'],
   [/subscription url cannot be empty/i, () => '订阅链接不能为空'],
   [/at least one of name or url/i, () => '请至少修改订阅名称或链接'],
@@ -35,10 +41,10 @@ const ERROR_MESSAGE_RULES: readonly [RegExp, (match: RegExpExecArray) => string]
     () => '订阅内容格式无效，未解析到有效代理节点',
   ],
   [/invalid (?:subscription|delay probe) url/i, () => '链接格式不合法，请使用有效的 HTTP(S) 地址'],
-  [/network request failed|error sending request/i, () => '网络请求失败，请检查网络连接或订阅地址'],
+  [/network request failed|error sending request/i, () => '网络请求失败，请检查网络连接或地址'],
   [
-    /backend (?:is )?offline|daemon disconnected|socket closed/i,
-    () => '代理守护进程未连接，请稍后重试',
+    /backend (?:is )?offline|daemon disconnected|socket closed|connection refused|sideveil-proxy\.sock/i,
+    () => '代理服务未连接，请检查服务是否已启动',
   ],
 ];
 
@@ -47,13 +53,13 @@ const ERROR_CODE_FALLBACKS: Readonly<Record<number, string>> = {
   [PROXY_ERROR_CODES.SUBSCRIPTION_NOT_FOUND]: '未找到对应的订阅配置',
   [PROXY_ERROR_CODES.SUBSCRIPTION_FETCH_FAILED]: '拉取远程订阅失败，请检查网络或订阅链接',
   [PROXY_ERROR_CODES.NO_ACTIVE_SUBSCRIPTION]: '请先导入并启用订阅后再操作',
-  [PROXY_ERROR_CODES.CORE_UNAVAILABLE]: '未检测到 Mihomo 内核二进制文件',
-  [PROXY_ERROR_CODES.CORE_NOT_RUNNING]: '代理尚未启动，请先启动代理',
-  [PROXY_ERROR_CODES.CORE_START_FAILED]: '代理内核启动失败，请检查配置或运行诊断',
+  [PROXY_ERROR_CODES.CORE_UNAVAILABLE]: '未检测到 Mihomo 内核文件',
+  [PROXY_ERROR_CODES.CORE_NOT_RUNNING]: '代理尚未启动，请先开启代理',
+  [PROXY_ERROR_CODES.CORE_START_FAILED]: '代理内核启动失败，请检查配置或运行网络测试',
   [PROXY_ERROR_CODES.MIHOMO_API_ERROR]: '代理内核接口调用异常，请重试',
-  [PROXY_ERROR_CODES.STATE_IO_ERROR]: '配置保存失败，请检查设备存储状态',
-  [-32010]: '代理守护进程离线，正在等待重连',
-  [-32011]: '代理守护进程响应超时，请稍后重试',
+  [PROXY_ERROR_CODES.STATE_IO_ERROR]: '配置保存失败，请检查设备存储空间',
+  [-32010]: '代理服务离线，请先启动服务或等待重连',
+  [-32011]: '代理服务响应超时，请稍后重试',
 };
 
 function extractErrorParts(err: unknown): { raw: string; code: number | null } {
@@ -99,7 +105,7 @@ export function formatProxyError(err: unknown): string {
     return ERROR_CODE_FALLBACKS[code];
   }
 
-  return '操作未完成，请打开「连接」页运行连通性诊断查看详情';
+  return '操作未完成，请前往「测试」页运行网络体检查看详情';
 }
 
 /**

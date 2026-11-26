@@ -20,7 +20,7 @@ const DIRECT_DNS_SERVERS: &[SocketAddr] = &[
     SocketAddr::new(IpAddr::V4(Ipv4Addr::new(223, 5, 5, 5)), 53),
     SocketAddr::new(IpAddr::V4(Ipv4Addr::new(119, 29, 29, 29)), 53),
 ];
-const DNS_QUERY_TIMEOUT: Duration = Duration::from_secs(4);
+const DNS_QUERY_TIMEOUT: Duration = Duration::from_secs(2);
 
 static NEXT_TXID: AtomicU16 = AtomicU16::new(0x4156);
 
@@ -67,14 +67,16 @@ pub(super) async fn resolve_marked_with_servers(
 
     let mut addrs = Vec::new();
     for &server in servers {
-        for qtype in [QTYPE_A, QTYPE_AAAA] {
-            if let Ok(ips) = query_server_marked(server, host, qtype).await {
-                for ip in ips {
-                    if !is_fake_ip(ip) {
-                        let sa = SocketAddr::new(ip, port);
-                        if !addrs.contains(&sa) {
-                            addrs.push(sa);
-                        }
+        let (a_res, aaaa_res) = tokio::join!(
+            query_server_marked(server, host, QTYPE_A),
+            query_server_marked(server, host, QTYPE_AAAA),
+        );
+        for ips in [a_res, aaaa_res].into_iter().flatten() {
+            for ip in ips {
+                if !is_fake_ip(ip) {
+                    let sa = SocketAddr::new(ip, port);
+                    if !addrs.contains(&sa) {
+                        addrs.push(sa);
                     }
                 }
             }

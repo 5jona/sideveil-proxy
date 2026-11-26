@@ -6,7 +6,6 @@ use super::{
     DEFAULT_TUN_INET4_ADDRESS, DEFAULT_TUN_INET6_ADDRESS, DEFAULT_TUN_MTU, ProxySynthesisOptions,
     RuntimeConfigOptions, ykey, ystr, ystr_seq,
 };
-use crate::types::RoutingMode;
 
 pub(super) fn apply_profile_block(root: &mut Mapping) {
     let profile_key = ykey("profile");
@@ -133,10 +132,7 @@ pub(super) fn build_tun_block(
     synthesis: &ProxySynthesisOptions,
 ) -> Value {
     let mut tun = Mapping::new();
-    tun.insert(
-        ykey("enable"),
-        Value::Bool(opts.routing_mode == RoutingMode::Tun),
-    );
+    tun.insert(ykey("enable"), Value::Bool(true));
     tun.insert(ykey("device"), ystr(&opts.tun_device));
     tun.insert(ykey("stack"), ystr(&synthesis.tun_stack));
     tun.insert(ykey("mtu"), Value::Number(DEFAULT_TUN_MTU.into()));

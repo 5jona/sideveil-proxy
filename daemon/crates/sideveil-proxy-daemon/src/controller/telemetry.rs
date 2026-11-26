@@ -10,6 +10,8 @@ use serde_json::Value;
 
 use super::error::ControllerResult;
 use super::{ProxyController, parse_params, to_value};
+use crate::connectivity::egress::check_egress_ip;
+use crate::connectivity::run_connectivity_test;
 use crate::diagnostics::{DiagnosticsContext, run_diagnostics};
 use crate::mihomo_api::summarize_connections;
 
@@ -100,7 +102,6 @@ impl ProxyController {
             DiagnosticsContext {
                 mixed_port: g.state.mixed_port,
                 running: g.proc.is_some(),
-                routing_mode: g.state.routing_mode,
                 ipv6_enabled: g.state.advanced.ipv6,
                 effective_dns_mode: effective_dns_enhanced_mode(
                     &g.state.advanced,
@@ -114,6 +115,26 @@ impl ProxyController {
             }
         };
         let report = run_diagnostics(&self.data_dir, ctx).await;
+        to_value(&report)
+    }
+
+    /// Handles `proxy.testConnectivity` by probing domestic, global, AI, streaming, and FCM targets.
+    pub(super) async fn rpc_test_connectivity(&self) -> Value {
+        let (mixed_port, running) = {
+            let g = self.inner.lock().await;
+            (g.state.mixed_port, g.proc.is_some())
+        };
+        let report = run_connectivity_test(mixed_port, running).await;
+        to_value(&report)
+    }
+
+    /// Handles `proxy.checkEgressIp` by comparing proxy exit IP against SO_MARK direct exit IP.
+    pub(super) async fn rpc_check_egress_ip(&self) -> Value {
+        let (mixed_port, running) = {
+            let g = self.inner.lock().await;
+            (g.state.mixed_port, g.proc.is_some())
+        };
+        let report = check_egress_ip(mixed_port, running).await;
         to_value(&report)
     }
 }

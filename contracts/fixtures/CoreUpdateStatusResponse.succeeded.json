@@ -1,0 +1,22 @@
+{
+  "phase": "succeeded",
+  "channel": "stable",
+  "targetVersion": "v1.19.35",
+  "downloadedBytes": 10485760,
+  "totalBytes": 10485760,
+  "message": "Updated Mihomo core to v1.19.35",
+  "rolledBack": false,
+  "info": {
+    "currentVersion": "v1.19.35",
+    "bundledVersion": "v1.19.34",
+    "usingOverride": true,
+    "hasBackup": true,
+    "channel": "stable",
+    "latestVersion": "v1.19.35",
+    "publishedAt": "2026-01-15T08:00:00Z",
+    "assetName": "mihomo-android-arm64-v8-v1.19.35.gz",
+    "assetSize": 10485760,
+    "updateAvailable": false,
+    "checkedAtMs": 1700000040000
+  }
+}

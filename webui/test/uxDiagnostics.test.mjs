@@ -18,7 +18,6 @@ import {
   deriveRunState,
   describeRunState,
   evaluateSubscriptionHealth,
-  isEffectiveTunMode,
 } from '../src/statusHelpers.ts';
 import { buildAutoUpdateOptions, detectClipboardImportKind } from '../src/subscriptionHelpers.ts';
 
@@ -27,56 +26,33 @@ function baseStatus(overrides = {}) {
     running: true,
     coreAvailable: true,
     proxyMode: 'rule',
-    routingMode: 'tun',
-    fallbackActive: false,
     mixedPort: 7890,
     autoUpdateHours: 24,
     ...overrides,
   };
 }
 
-test('deriveRunState, describeRunState, and buildStatusAlertBanner distinguish fallback, crash, direct, and smartPaused', () => {
+test('deriveRunState, describeRunState, and buildStatusAlertBanner distinguish running, direct, stopped, and crashed', () => {
   const normal = baseStatus();
   assert.equal(deriveRunState(normal), 'running');
   assert.equal(describeRunState(normal).badgeVariant, 'success');
-  assert.equal(isEffectiveTunMode(normal), true);
   assert.equal(buildStatusAlertBanner(normal), null);
 
-  // TUN fallback while Mihomo still runs locally
-  const fallback = baseStatus({
-    fallbackActive: true,
-    lastError: 'TUN rollback -> local fallback: canary probe timeout',
-  });
-  assert.equal(deriveRunState(fallback), 'fallback');
-  assert.equal(isEffectiveTunMode(fallback), false);
-  const fbPres = describeRunState(fallback);
-  assert.equal(fbPres.badgeLabel, '降级本地');
-  assert.equal(fbPres.badgeVariant, 'warning');
-  const fbBanner = buildStatusAlertBanner(fallback);
-  assert.equal(fbBanner?.tone, 'warning');
-  assert.equal(fbBanner?.canRetryTun, true);
-
-  // Crashed / stopped with lastError must NOT claim local port is still active
   const crashed = baseStatus({
     running: false,
-    fallbackActive: false,
     lastError: 'mihomo (pid=1234) exited unexpectedly: ExitStatus(unix_wait_status(256))',
   });
   assert.equal(deriveRunState(crashed), 'crashed');
   const crashBanner = buildStatusAlertBanner(crashed);
   assert.equal(crashBanner?.tone, 'danger');
-  assert.equal(crashBanner?.canRetryTun, false);
   assert.doesNotMatch(crashBanner?.description ?? '', /exited unexpectedly/);
 
-  // Smart auto-paused
-  const smartPaused = baseStatus({ running: false });
-  const smartState = { environment: 'openclash', autoPaused: true };
-  assert.equal(deriveRunState(smartPaused, smartState), 'smartPaused');
-  assert.equal(describeRunState(smartPaused, smartState).badgeLabel, '智能暂停');
+  const stopped = baseStatus({ running: false });
+  assert.equal(deriveRunState(stopped), 'stopped');
+  assert.equal(describeRunState(stopped).badgeLabel, '已停止');
 
-  // Direct mode warning badge
   const direct = baseStatus({ proxyMode: 'direct' });
-  assert.equal(describeRunState(direct).badgeLabel, '全直连中');
+  assert.equal(describeRunState(direct).badgeLabel, '直连模式');
   assert.equal(describeRunState(direct).badgeVariant, 'warning');
 });
 
@@ -119,7 +95,7 @@ test('resolveEffectiveChain, full-timeout patchGroupDelays, and built-in protoco
       selectable: true,
       nodes: [
         { name: '自动选择', protocol: 'URLTest', delayMs: 38, alive: true },
-        { name: '香港 01', protocol: 'Hysteria2', delayMs: 38, alive: true },
+        { name: '香港 01', protocol: 'Hysteria2', delayMs: 42, alive: true },
         { name: 'DIRECT', protocol: 'Direct', alive: true },
       ],
     },
@@ -128,24 +104,21 @@ test('resolveEffectiveChain, full-timeout patchGroupDelays, and built-in protoco
       groupType: 'URLTest',
       selected: '香港 01',
       selectable: false,
-      nodes: [{ name: '香港 01', protocol: 'Hysteria2', delayMs: 38, alive: true }],
+      nodes: [{ name: '香港 01', protocol: 'Hysteria2', delayMs: 42, alive: true }],
     },
   ];
 
   assert.deepEqual(resolveEffectiveChain(groups, '节点选择'), ['自动选择', '香港 01']);
   assert.equal(isBuiltinActionProtocol('DIRECT'), true);
-  assert.equal(isBuiltinActionProtocol('Reject-Drop'), true);
   assert.equal(isBuiltinActionProtocol('VLESS'), false);
   assert.equal(isNodeUnavailable({ name: 'DIRECT', protocol: 'Direct', alive: false }), false);
 
-  // Cycle protection never infinite-loops
   const cyclic = [
     { name: 'A', groupType: 'Selector', selected: 'B', selectable: true, nodes: [] },
     { name: 'B', groupType: 'Selector', selected: 'A', selectable: true, nodes: [] },
   ];
   assert.deepEqual(resolveEffectiveChain(cyclic, 'A'), ['B', 'A']);
 
-  // Empty delays `{}` from full-group timeout clears both leaf and nested sub-group stale delays
   const timedOut = patchGroupDelays(groups, {}, '节点选择');
   assert.equal(timedOut[0].nodes[0].delayMs ?? null, null);
   assert.equal(timedOut[0].nodes[0].alive, false);
@@ -168,10 +141,10 @@ test('formatProxyError and formatDelayProbeError strip BridgeRpcError codes and 
   const offlineErr = Object.assign(new Error('Plugin backend is offline (code -32010)'), {
     code: -32010,
   });
-  assert.match(formatProxyError(offlineErr), /守护进程/);
+  assert.match(formatProxyError(offlineErr), /代理服务/);
 });
 
-test('analyzeDiagnosticsRootCause and buildDiagnosticReportText localize and redact secrets', () => {
+test('analyzeDiagnosticsRootCause and buildDiagnosticReportText localize and redact secrets & IPs', () => {
   const diag502 = {
     checkedAtMs: 1_800_000_000_000,
     items: [
@@ -214,9 +187,16 @@ test('analyzeDiagnosticsRootCause and buildDiagnosticReportText localize and red
     status: baseStatus(),
     activeGroupName: '节点选择',
     effectiveChain: ['自动选择', '失效节点-01'],
+    egressIp: {
+      checkedAtMs: 1_800_000_000_000,
+      proxy: { ok: true, ip: '198.51.100.1', country: 'JP', city: 'Tokyo' },
+      direct: { ok: true, ip: '203.0.113.1', country: 'CN', city: 'Shanghai' },
+    },
   });
   assert.doesNotMatch(report, /token=abc123/);
   assert.doesNotMatch(report, /sv-0123456789abcdef01234567/);
+  assert.doesNotMatch(report, /198\.51\.100\.1/);
+  assert.match(report, /198\.51\.\*\.\*/);
   assert.match(report, /\[已脱敏\]/);
 });
 

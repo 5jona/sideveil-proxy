@@ -15,6 +15,7 @@ WEBUI_DIR="${ROOT_DIR}/webui"
 BIN_DIR="${STAGE_DIR}/bin"
 GEODATA_DIR="${STAGE_DIR}/geodata"
 PLUGIN_WEB_DIR="${STAGE_DIR}/plugin/web"
+WEBROOT_DIR="${STAGE_DIR}/webroot"
 OUTPUT_DIR="${ROOT_DIR}/out"
 PACKAGE_NAME="sideveil-proxy.zip"
 
@@ -69,7 +70,8 @@ for required in \
     "${MODULE_DIR}/plugin/manifest.json" \
     "${BIN_DIR}/sideveil-proxy-daemon" \
     "${BIN_DIR}/mihomo" \
-    "${PLUGIN_WEB_DIR}/index.html"; do
+    "${PLUGIN_WEB_DIR}/index.html" \
+    "${WEBROOT_DIR}/index.html"; do
     if [ ! -f "${required}" ]; then
         echo "[!] Error: Required artifact missing at ${required}" >&2
         exit 1
@@ -109,16 +111,10 @@ def write_file(zf, src_path, arcname, mode):
     info.external_attr = (stat.S_IFREG | mode) << 16
     zf.writestr(info, data)
 
-with zipfile.ZipFile(output_zip, "w", zipfile.ZIP_DEFLATED) as zf:
-    for src_path, arcname, mode in explicit_files:
-        if not os.path.isfile(src_path):
-            raise FileNotFoundError(f"Missing file: {src_path}")
-        write_file(zf, src_path, arcname, mode)
-
-    plugin_web = os.path.join(stage_dir, "plugin", "web")
-    if not os.path.isdir(plugin_web):
-        raise FileNotFoundError(f"Missing WebUI directory: {plugin_web}")
-    for root, dirs, files in os.walk(plugin_web):
+def write_stage_tree(zf, tree_dir, label):
+    if not os.path.isdir(tree_dir):
+        raise FileNotFoundError(f"Missing {label} directory: {tree_dir}")
+    for root, dirs, files in os.walk(tree_dir):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
         for fname in sorted(files):
             if fname.startswith(".") or fname.endswith((".tmp", ".swp", "~")):
@@ -126,6 +122,15 @@ with zipfile.ZipFile(output_zip, "w", zipfile.ZIP_DEFLATED) as zf:
             full_path = os.path.join(root, fname)
             rel = os.path.relpath(full_path, stage_dir).replace(os.sep, "/")
             write_file(zf, full_path, rel, 0o644)
+
+with zipfile.ZipFile(output_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+    for src_path, arcname, mode in explicit_files:
+        if not os.path.isfile(src_path):
+            raise FileNotFoundError(f"Missing file: {src_path}")
+        write_file(zf, src_path, arcname, mode)
+
+    write_stage_tree(zf, os.path.join(stage_dir, "plugin", "web"), "WebUI")
+    write_stage_tree(zf, os.path.join(stage_dir, "webroot"), "KernelSU webroot")
 
     geodata_dir = os.path.join(stage_dir, "geodata")
     if os.path.isdir(geodata_dir):

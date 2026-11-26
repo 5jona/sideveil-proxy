@@ -57,9 +57,10 @@ test('module/plugin/manifest.json aligns 100% with SideVeil v1 schema and webui/
   assert.deepEqual(manifest, PROXY_PLUGIN_MANIFEST);
 });
 
-test('all source and test files under webui/src, webui/test, and daemon/crates stay within 400 lines', () => {
+test('all source and test files under webui/src, webui/webroot, webui/test, and daemon/crates stay within 400 lines', () => {
   const roots = [
     path.join(WEBUI_ROOT, 'src'),
+    path.join(WEBUI_ROOT, 'webroot'),
     path.join(WEBUI_ROOT, 'test'),
     path.join(REPO_ROOT, 'daemon/crates'),
   ];
@@ -68,7 +69,11 @@ test('all source and test files under webui/src, webui/test, and daemon/crates s
 
   for (const root of roots) {
     for (const file of walkFiles(root, extensions)) {
-      const lines = fs.readFileSync(file, 'utf8').split('\n').length;
+      const content = fs.readFileSync(file, 'utf8');
+      if (file.includes(`${path.sep}generated${path.sep}`) && content.startsWith('// @generated')) {
+        continue;
+      }
+      const lines = content.split('\n').length;
       if (lines > 400) {
         violations.push(`${path.relative(REPO_ROOT, file)} (${lines} lines)`);
       }
@@ -82,9 +87,13 @@ test('all source and test files under webui/src, webui/test, and daemon/crates s
   );
 });
 
-test('all authored files under webui/src (excluding generated) and webui/test stay within 300 lines', () => {
+test('all authored files under webui/src (excluding generated), webui/webroot, and webui/test stay within 300 lines', () => {
   const generatedDir = path.join(WEBUI_ROOT, 'src/generated');
-  const roots = [path.join(WEBUI_ROOT, 'src'), path.join(WEBUI_ROOT, 'test')];
+  const roots = [
+    path.join(WEBUI_ROOT, 'src'),
+    path.join(WEBUI_ROOT, 'webroot'),
+    path.join(WEBUI_ROOT, 'test'),
+  ];
   const extensions = ['.ts', '.tsx', '.mjs', '.css'];
   const violations = [];
 
@@ -106,9 +115,12 @@ test('all authored files under webui/src (excluding generated) and webui/test st
   );
 });
 
-test('webui/src never accesses raw bridge globals or hardcodes FPS ceilings', () => {
-  const files = walkFiles(path.join(WEBUI_ROOT, 'src'), ['.ts', '.tsx', '.css']);
-  assert.ok(files.length > 0, 'Expected webui/src source files to exist');
+test('webui/src and webui/webroot never access raw bridge globals or hardcodes FPS ceilings', () => {
+  const files = [
+    ...walkFiles(path.join(WEBUI_ROOT, 'src'), ['.ts', '.tsx', '.css']),
+    ...walkFiles(path.join(WEBUI_ROOT, 'webroot'), ['.ts', '.tsx', '.css']),
+  ];
+  assert.ok(files.length > 0, 'Expected webui source files to exist');
 
   const forbiddenPatterns = [
     { re: /window\.__POCHITA_HOST__/g, label: 'direct window.__POCHITA_HOST__ access' },
@@ -129,15 +141,20 @@ test('webui/src never accesses raw bridge globals or hardcodes FPS ceilings', ()
   }
 });
 
-test('compiled out/stage/plugin/web/index.html (when built) includes color-scheme and theme bootstrap', () => {
-  const htmlPath = path.join(REPO_ROOT, 'out/stage/plugin/web/index.html');
-  if (!fs.existsSync(htmlPath)) {
-    return;
+test('compiled drawer and webroot index.html bundles include color-scheme and theme bootstrap', () => {
+  const targets = [
+    path.join(REPO_ROOT, 'out/stage/plugin/web/index.html'),
+    path.join(REPO_ROOT, 'out/stage/webroot/index.html'),
+  ];
+  for (const htmlPath of targets) {
+    if (!fs.existsSync(htmlPath)) {
+      continue;
+    }
+    const html = fs.readFileSync(htmlPath, 'utf8');
+    assert.match(html, /color-scheme/i, `${htmlPath} missing color-scheme declaration`);
+    assert.ok(
+      html.includes('pochita:color-scheme'),
+      `${htmlPath} missing pochita:color-scheme bootstrap`,
+    );
   }
-  const html = fs.readFileSync(htmlPath, 'utf8');
-  assert.match(html, /color-scheme/i, `${htmlPath} missing color-scheme declaration`);
-  assert.ok(
-    html.includes('pochita:color-scheme'),
-    `${htmlPath} missing pochita:color-scheme bootstrap`,
-  );
 });

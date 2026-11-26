@@ -3,7 +3,7 @@
  * and delay sort / filter / full-group probe toolbar card for `NodesTab`.
  */
 
-import { Badge, Button, Card, Input } from '@gojona/ui';
+import { Badge, Button, Card, cn, Input } from '@gojona/ui';
 import { ArrowUpDown, Crosshair, EyeOff, Search, X, Zap } from 'lucide-react';
 import type { ProxyGroupView } from '../types.ts';
 
@@ -12,7 +12,7 @@ function formatGroupModeLabel(group: ProxyGroupView): string {
     .trim()
     .toLowerCase()
     .replace(/[\s_-]+/g, '');
-  if (normalized === 'urltest') return '自动优选';
+  if (normalized === 'urltest') return '自动测速';
   if (normalized === 'fallback') return '故障转移';
   if (normalized === 'loadbalance') return '负载均衡';
   if (normalized === 'relay') return '链式代理';
@@ -21,6 +21,7 @@ function formatGroupModeLabel(group: ProxyGroupView): string {
 
 /** Props for {@link NodesToolbarCard}. */
 export interface NodesToolbarCardProps {
+  compact?: boolean;
   activeGroup: ProxyGroupView;
   effectiveChain: readonly string[];
   displayedCount: number;
@@ -40,8 +41,11 @@ export interface NodesToolbarCardProps {
 
 /**
  * Renders the compact group status header, node search box, and probe controls.
+ * In `compact` SideVeil drawer mode, search and quick actions share a single non-wrapping row
+ * so the first node cards stay visible above the fold.
  */
 export function NodesToolbarCard({
+  compact = false,
   activeGroup,
   effectiveChain,
   displayedCount,
@@ -63,9 +67,11 @@ export function NodesToolbarCard({
     effectiveChain.length > 0 ? effectiveChain.join(' → ') : activeGroup.selected || '未选择';
 
   return (
-    <Card className="flex flex-col gap-2 px-3 py-2">
+    <Card className={cn('flex flex-col', compact ? 'gap-1.5 px-2.5 py-2' : 'gap-2 px-3 py-2.5')}>
       <div className="flex min-w-0 items-center gap-1.5">
-        <Badge variant={activeGroup.selectable ? 'accent' : 'neutral'}>{groupModeLabel}</Badge>
+        <Badge variant={activeGroup.selectable ? 'accent' : 'neutral'} className="shrink-0">
+          {groupModeLabel}
+        </Badge>
         <button
           type="button"
           onClick={onLocateSelected}
@@ -83,72 +89,141 @@ export function NodesToolbarCard({
         </span>
       </div>
 
-      {!activeGroup.selectable ? (
-        <p className="text-[10px] text-[var(--text-secondary)]">
-          该策略组由内核按测速结果自动选路，点击「分组测速」可立即刷新优选节点。
+      {!activeGroup.selectable && !compact ? (
+        <p className="text-[11px] leading-snug text-[var(--text-secondary)]">
+          该分组会自动选择最低延迟节点，点击「整组测速」可立即重新评估。
         </p>
       ) : null}
 
-      <div className="relative flex items-center">
-        <Search
-          className="pointer-events-none absolute left-2.5 size-3.5 text-[var(--text-secondary)]"
-          aria-hidden="true"
-        />
-        <Input
-          value={searchQuery}
-          onChange={(e) => onChangeSearch(e.target.value)}
-          placeholder="搜索节点或协议（如 香港 / JP / VLESS / Hy2）"
-          aria-label="搜索节点名称或协议"
-          className="pl-8 pr-8"
-        />
-        {searchQuery.length > 0 ? (
-          <button
-            type="button"
-            onClick={() => onChangeSearch('')}
-            aria-label="清除节点搜索"
-            className="absolute right-2 flex size-5 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          >
-            <X className="size-3.5" />
-          </button>
-        ) : null}
-      </div>
-
-      {running ? (
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1">
-            <Button
-              size="sm"
-              variant={sortByDelay ? 'pill' : 'secondary'}
-              aria-pressed={sortByDelay}
-              aria-label={sortByDelay ? '恢复节点原序' : '按延迟从低到高排序'}
-              onClick={onToggleSort}
-            >
-              <ArrowUpDown className="size-3" />
-              <span>{sortByDelay ? '原序' : '按延迟'}</span>
-            </Button>
-            <Button
-              size="sm"
-              variant={hideUnavailable ? 'pill' : 'secondary'}
-              aria-pressed={hideUnavailable}
-              aria-label={hideUnavailable ? '显示超时或不可用节点' : '隐藏超时与不可用节点'}
-              onClick={onToggleHideUnavailable}
-            >
-              <EyeOff className="size-3" />
-              <span>隐藏超时</span>
-            </Button>
+      {compact ? (
+        <div className="flex min-w-0 flex-nowrap items-center gap-1">
+          <div className="relative flex min-w-0 flex-1 items-center">
+            <Search
+              className="pointer-events-none absolute left-2 size-3.5 text-[var(--text-secondary)]"
+              aria-hidden="true"
+            />
+            <Input
+              value={searchQuery}
+              onChange={(e) => onChangeSearch(e.target.value)}
+              placeholder="搜节点 / 协议"
+              aria-label="搜索节点名称或协议"
+              className="h-8 pl-7 pr-6 text-xs"
+            />
+            {searchQuery.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => onChangeSearch('')}
+                aria-label="清除节点搜索"
+                className="absolute right-1.5 flex size-5 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                <X className="size-3" />
+              </button>
+            ) : null}
           </div>
-          <Button
-            size="sm"
-            variant="pill"
-            disabled={!isLive || isGroupTesting}
-            aria-label={`对策略组 ${activeGroup.name} 执行整组测速`}
-            onClick={() => onTestGroupDelay(activeGroup.name)}
-          >
-            <Zap className="size-3" />
-            <span>{isGroupTesting ? '测速中...' : '分组测速'}</span>
-          </Button>
+
+          {running ? (
+            <div className="flex shrink-0 flex-nowrap items-center gap-1">
+              <Button
+                size="icon-sm"
+                variant={sortByDelay ? 'pill' : 'secondary'}
+                aria-pressed={sortByDelay}
+                aria-label={sortByDelay ? '恢复节点原序' : '按延迟从低到高排序'}
+                title={sortByDelay ? '恢复默认排序' : '按延迟排序'}
+                onClick={onToggleSort}
+              >
+                <ArrowUpDown className="size-3.5" />
+              </Button>
+              <Button
+                size="icon-sm"
+                variant={hideUnavailable ? 'pill' : 'secondary'}
+                aria-pressed={hideUnavailable}
+                aria-label={hideUnavailable ? '显示超时或不可用节点' : '隐藏超时与不可用节点'}
+                title={hideUnavailable ? '显示超时节点' : '隐藏超时节点'}
+                onClick={onToggleHideUnavailable}
+              >
+                <EyeOff className="size-3.5" />
+              </Button>
+              <Button
+                size="sm"
+                variant="pill"
+                className="h-8 shrink-0 whitespace-nowrap px-2"
+                disabled={!isLive || isGroupTesting}
+                aria-label={`对策略组 ${activeGroup.name} 执行整组测速`}
+                onClick={() => onTestGroupDelay(activeGroup.name)}
+              >
+                <Zap className="size-3" />
+                <span>{isGroupTesting ? '测速中' : '测速'}</span>
+              </Button>
+            </div>
+          ) : null}
         </div>
-      ) : null}
+      ) : (
+        <>
+          <div className="relative flex items-center">
+            <Search
+              className="pointer-events-none absolute left-2.5 size-3.5 text-[var(--text-secondary)]"
+              aria-hidden="true"
+            />
+            <Input
+              value={searchQuery}
+              onChange={(e) => onChangeSearch(e.target.value)}
+              placeholder="搜索地区、名称或协议（如 香港 / JP / Hy2）"
+              aria-label="搜索节点名称或协议"
+              className="pl-8 pr-8"
+            />
+            {searchQuery.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => onChangeSearch('')}
+                aria-label="清除节点搜索"
+                className="absolute right-2 flex size-6 cursor-pointer items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
+
+          {running ? (
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant={sortByDelay ? 'pill' : 'secondary'}
+                  className="shrink-0 whitespace-nowrap"
+                  aria-pressed={sortByDelay}
+                  aria-label={sortByDelay ? '恢复节点原序' : '按延迟从低到高排序'}
+                  onClick={onToggleSort}
+                >
+                  <ArrowUpDown className="size-3" />
+                  <span>{sortByDelay ? '默认排序' : '按延迟'}</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant={hideUnavailable ? 'pill' : 'secondary'}
+                  className="shrink-0 whitespace-nowrap"
+                  aria-pressed={hideUnavailable}
+                  aria-label={hideUnavailable ? '显示超时或不可用节点' : '隐藏超时与不可用节点'}
+                  onClick={onToggleHideUnavailable}
+                >
+                  <EyeOff className="size-3" />
+                  <span>隐藏超时</span>
+                </Button>
+              </div>
+              <Button
+                size="sm"
+                variant="pill"
+                className="shrink-0 whitespace-nowrap"
+                disabled={!isLive || isGroupTesting}
+                aria-label={`对策略组 ${activeGroup.name} 执行整组测速`}
+                onClick={() => onTestGroupDelay(activeGroup.name)}
+              >
+                <Zap className="size-3" />
+                <span>{isGroupTesting ? '测速中...' : '整组测速'}</span>
+              </Button>
+            </div>
+          ) : null}
+        </>
+      )}
     </Card>
   );
 }

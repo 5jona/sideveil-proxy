@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::subscription::redact_url;
 use crate::types::{
-    AppRoutingConfig, ProxyAdvancedConfig, ProxyMode, RoutingMode, SmartToggleConfig,
-    SubscriptionSummary, SubscriptionUserInfo, sanitize_mixed_port,
+    AppRoutingConfig, ProxyAdvancedConfig, ProxyMode, SubscriptionSummary, SubscriptionUserInfo,
+    sanitize_mixed_port,
 };
 use crate::{DEFAULT_AUTO_UPDATE_HOURS, DEFAULT_MIXED_PORT};
 
@@ -84,8 +84,6 @@ pub struct PersistedState {
     pub enabled: bool,
     /// Selected ClashMeta traffic matching mode (`rule`, `global`, or `direct`).
     pub proxy_mode: ProxyMode,
-    /// Selected Android routing integration mode (`tun` or `local`).
-    pub routing_mode: RoutingMode,
     /// Loopback HTTP/SOCKS5 mixed listener port.
     pub mixed_port: u16,
     /// Background subscription auto-refresh interval in hours (`0` disables auto-refresh).
@@ -96,12 +94,9 @@ pub struct PersistedState {
     pub subscriptions: Vec<StoredSubscription>,
     /// Persisted `group -> node` selections replayed on core startup and reload.
     pub selected_nodes: BTreeMap<String, String>,
-    /// OpenClash-inspired Mihomo core configuration preferences.
+    /// Advanced Mihomo core configuration preferences.
     #[serde(default)]
     pub advanced: ProxyAdvancedConfig,
-    /// OpenClash-aware smart proxy auto-toggle preferences.
-    #[serde(default)]
-    pub smart_toggle: SmartToggleConfig,
     /// Per-application split-tunneling preferences.
     #[serde(default)]
     pub app_routing: AppRoutingConfig,
@@ -112,14 +107,12 @@ impl Default for PersistedState {
         Self {
             enabled: false,
             proxy_mode: ProxyMode::Rule,
-            routing_mode: RoutingMode::Tun,
             mixed_port: DEFAULT_MIXED_PORT,
             auto_update_hours: DEFAULT_AUTO_UPDATE_HOURS,
             active_subscription_id: None,
             subscriptions: Vec::new(),
             selected_nodes: BTreeMap::new(),
             advanced: ProxyAdvancedConfig::default(),
-            smart_toggle: SmartToggleConfig::default(),
             app_routing: AppRoutingConfig::default(),
         }
     }
@@ -129,7 +122,6 @@ impl PersistedState {
     /// Clamps persisted settings to safe bounds and synchronizes `mixed_port` with `advanced.mixed_port`.
     pub fn sanitize(&mut self) {
         self.advanced.sanitize();
-        self.smart_toggle.sanitize();
         self.app_routing.sanitize();
         self.mixed_port = self.advanced.mixed_port;
     }
