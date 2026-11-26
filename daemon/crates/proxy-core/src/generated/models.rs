@@ -14,21 +14,12 @@ pub enum ProxyMode {
     Direct,
 }
 
-/// Android traffic capture mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum RoutingMode {
-    Tun,
-    Local,
-}
-
 /// High-level proxy lifecycle state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProxyRunState {
     Stopped,
     Running,
-    Fallback,
 }
 
 /// Status severity for a connectivity diagnostic check.
@@ -38,6 +29,47 @@ pub enum DiagnosticStatus {
     Ok,
     Warn,
     Fail,
+}
+
+/// Category of a connectivity matrix probe target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SiteProbeCategory {
+    Domestic,
+    Global,
+    Ai,
+    Streaming,
+    Push,
+}
+
+/// Reachability status of a connectivity matrix probe target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SiteProbeStatus {
+    Ok,
+    Restricted,
+    Failed,
+}
+
+/// Mihomo release track for core updates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CoreUpdateChannel {
+    Stable,
+    Alpha,
+}
+
+/// Lifecycle phase of an asynchronous Mihomo core update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CoreUpdatePhase {
+    Idle,
+    Checking,
+    Downloading,
+    Verifying,
+    Applying,
+    Succeeded,
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -101,14 +133,12 @@ pub struct ProxyStatusResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub core_version: Option<String>,
     pub proxy_mode: ProxyMode,
-    pub routing_mode: RoutingMode,
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_subscription_id: Option<String>,
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
-    pub fallback_active: bool,
     pub mixed_port: u16,
     pub auto_update_hours: u32,
 }
@@ -123,12 +153,6 @@ pub struct SetEnabledParams {
 #[serde(rename_all = "camelCase")]
 pub struct SetModeParams {
     pub mode: ProxyMode,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetRoutingModeParams {
-    pub routing_mode: RoutingMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -339,6 +363,179 @@ pub struct DiagnosticsResponse {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub core_log_tail: Option<Vec<String>>,
+}
+
+/// Single target probe result inside the multi-site connectivity matrix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteProbeItem {
+    pub id: String,
+    pub name: String,
+    pub category: SiteProbeCategory,
+    pub status: SiteProbeStatus,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u64>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<u16>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Multi-site reachability matrix through the active proxy or direct path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectivityTestResponse {
+    pub checked_at_ms: u64,
+    pub proxy_running: bool,
+    pub sites: Vec<SiteProbeItem>,
+}
+
+/// Observed egress IP, geolocation, and ASN metadata for one network path.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EgressIpInfo {
+    pub ok: bool,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ip: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub isp: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asn: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u64>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Direct vs proxy egress IP comparison snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EgressIpResponse {
+    pub checked_at_ms: u64,
+    pub proxy: EgressIpInfo,
+    pub direct: EgressIpInfo,
+}
+
+/// Installed Mihomo core metadata and latest upstream release check details.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreUpdateInfo {
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_version: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundled_version: Option<String>,
+    pub using_override: bool,
+    pub has_backup: bool,
+    pub channel: CoreUpdateChannel,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_version: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_notes: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset_name: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset_size: Option<u64>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_url: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    pub update_available: bool,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked_at_ms: Option<u64>,
+}
+
+/// Current progress and outcome of a Mihomo core update or rollback operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreUpdateStatusResponse {
+    pub phase: CoreUpdatePhase,
+    pub channel: CoreUpdateChannel,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_version: Option<String>,
+    pub downloaded_bytes: u64,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<u64>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub rolled_back: bool,
+    pub info: CoreUpdateInfo,
+}
+
+/// Parameters for checking upstream Mihomo core releases.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckCoreUpdateParams {
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<CoreUpdateChannel>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_proxy: Option<bool>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mirror_prefix: Option<String>,
+}
+
+/// Parameters for downloading, verifying, and applying a Mihomo core update.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartCoreUpdateParams {
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<CoreUpdateChannel>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_proxy: Option<bool>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mirror_prefix: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_url: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asset_name: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_version: Option<String>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 fn default_nodes_list_response_live() -> bool {

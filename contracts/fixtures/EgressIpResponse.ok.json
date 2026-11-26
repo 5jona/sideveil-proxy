@@ -1,0 +1,25 @@
+{
+  "checkedAtMs": 1700000020000,
+  "proxy": {
+    "ok": true,
+    "ip": "198.51.100.1",
+    "country": "JP",
+    "region": "Tokyo",
+    "city": "Tokyo",
+    "isp": "Example Transit JP",
+    "asn": "AS64512",
+    "latencyMs": 118,
+    "source": "ipinfo.example.invalid"
+  },
+  "direct": {
+    "ok": true,
+    "ip": "203.0.113.1",
+    "country": "CN",
+    "region": "Shanghai",
+    "city": "Shanghai",
+    "isp": "Example ISP CN",
+    "asn": "AS64513",
+    "latencyMs": 42,
+    "source": "ipip.example.invalid"
+  }
+}

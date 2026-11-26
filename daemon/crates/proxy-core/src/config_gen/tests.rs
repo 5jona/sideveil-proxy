@@ -28,13 +28,12 @@ rules:
   - MATCH,DIRECT
 "#;
 
-fn sample_opts(routing_mode: RoutingMode) -> RuntimeConfigOptions {
+fn sample_opts() -> RuntimeConfigOptions {
     RuntimeConfigOptions {
         mixed_port: 7890,
         controller_addr: "127.0.0.1:19090".to_owned(),
         controller_secret: "synth-test-secret".to_owned(),
         proxy_mode: ProxyMode::Rule,
-        routing_mode,
         tun_device: "sideveil-tun0".to_owned(),
         routing_mark: 0x0020_0000,
     }
@@ -42,6 +41,10 @@ fn sample_opts(routing_mode: RoutingMode) -> RuntimeConfigOptions {
 
 fn m_bool(map: &Mapping, key: &str) -> Option<bool> {
     map.get(ykey(key)).and_then(Value::as_bool)
+}
+
+fn m_map<'a>(map: &'a Mapping, key: &str) -> &'a Mapping {
+    map.get(ykey(key)).and_then(Value::as_mapping).expect(key)
 }
 
 fn m_str<'a>(map: &'a Mapping, key: &str) -> Option<&'a str> {
@@ -62,7 +65,7 @@ fn str_list<'a>(map: &'a Mapping, key: &str) -> Vec<&'a str> {
 }
 
 fn synthesize_dns(yaml: &str) -> Mapping {
-    let opts = sample_opts(RoutingMode::Tun);
+    let opts = sample_opts();
     let rendered = synthesize_mihomo_config(yaml, &opts).expect("synthesis");
     let doc: Mapping = serde_yaml_ng::from_str(&rendered).expect("valid YAML output");
     doc.get(ykey("dns"))
@@ -73,7 +76,7 @@ fn synthesize_dns(yaml: &str) -> Mapping {
 
 #[test]
 fn synthesize_tun_mode_enforces_dual_stack_profile_dns_and_sniffer() {
-    let opts = sample_opts(RoutingMode::Tun);
+    let opts = sample_opts();
     let rendered = synthesize_mihomo_config(BASE_SUB_YAML, &opts).expect("TUN synthesis");
     let doc: Mapping = serde_yaml_ng::from_str(&rendered).expect("valid YAML output");
 
@@ -225,7 +228,7 @@ fn split_tunnel_app_routing_forces_redir_host_and_sniffer_and_sanitizes_provider
         mode: AppRoutingMode::Bypass,
         packages: vec!["com.example.bank".to_owned()],
     };
-    let mut opts = sample_opts(RoutingMode::Tun);
+    let mut opts = sample_opts();
     opts.mixed_port = adv.mixed_port;
     let synthesis = ProxySynthesisOptions::from_settings(&adv, &split);
 
@@ -236,39 +239,37 @@ fn split_tunnel_app_routing_forces_redir_host_and_sniffer_and_sanitizes_provider
         synthesize_mihomo_config_with_options(&provider_yaml, &opts, &synthesis).expect("synth");
     let doc: Mapping = serde_yaml_ng::from_str(&rendered).expect("valid YAML");
 
-    let dns = doc
-        .get(ykey("dns"))
-        .and_then(Value::as_mapping)
-        .expect("dns");
+    let dns = m_map(&doc, "dns");
     assert_eq!(m_str(dns, "enhanced-mode"), Some("redir-host"));
     assert!(dns.get(ykey("fake-ip-range")).is_none());
     assert!(doc.get(ykey("sniffer")).is_some());
 
-    let pp = doc
-        .get(ykey("proxy-providers"))
-        .and_then(Value::as_mapping)
-        .expect("proxy-providers");
-    let p1 = pp.get(ykey("p1")).and_then(Value::as_mapping).expect("p1");
+    let p1 = m_map(m_map(&doc, "proxy-providers"), "p1");
     assert_eq!(m_str(p1, "path"), Some("./providers/etc/passwd"));
 
-    let rp = doc
-        .get(ykey("rule-providers"))
-        .and_then(Value::as_mapping)
-        .expect("rule-providers");
-    let r1 = rp.get(ykey("r1")).and_then(Value::as_mapping).expect("r1");
-    let r2 = rp.get(ykey("r2")).and_then(Value::as_mapping).expect("r2");
-    assert_eq!(m_str(r1, "path"), Some("./providers/r1.yaml"));
-    assert_eq!(m_str(r2, "path"), Some("./providers/direct.yaml"));
+    let rp = m_map(&doc, "rule-providers");
+    assert_eq!(m_str(m_map(rp, "r1"), "path"), Some("./providers/r1.yaml"));
+    assert_eq!(
+        m_str(m_map(rp, "r2"), "path"),
+        Some("./providers/direct.yaml")
+    );
+    let empty_al = AppRoutingConfig {
+        mode: AppRoutingMode::Allowlist,
+        packages: vec![],
+    };
+    let al_synth = ProxySynthesisOptions::from_settings(&adv, &empty_al);
+    assert_eq!(al_synth.dns_enhanced_mode, DnsEnhancedMode::RedirHost);
+    assert!(al_synth.sniff_enabled);
 }
 
 #[test]
-fn strips_conflicting_root_keys_and_disables_tun_in_local_mode() {
+fn strips_conflicting_root_keys_and_always_enforces_tun_and_routing_mark() {
     let yaml = format!(
         "{BASE_SUB_YAML}\nport: 7891\nsocks-port: 7892\nredir-port: 7893\ntproxy-port: 7894\nexternal-ui: /sdcard/ui\nexternal-controller-tls: 0.0.0.0:9443\nrouting-mark: 999\n"
     );
-    let mut opts = sample_opts(RoutingMode::Local);
+    let mut opts = sample_opts();
     opts.proxy_mode = ProxyMode::Global;
-    let rendered = synthesize_mihomo_config(&yaml, &opts).expect("local synthesis");
+    let rendered = synthesize_mihomo_config(&yaml, &opts).expect("TUN synthesis");
     let doc: Mapping = serde_yaml_ng::from_str(&rendered).expect("valid YAML");
 
     for stripped in [
@@ -278,7 +279,6 @@ fn strips_conflicting_root_keys_and_disables_tun_in_local_mode() {
         "tproxy-port",
         "external-ui",
         "external-controller-tls",
-        "routing-mark",
     ] {
         assert!(
             doc.get(ykey(stripped)).is_none(),
@@ -286,9 +286,10 @@ fn strips_conflicting_root_keys_and_disables_tun_in_local_mode() {
         );
     }
     assert_eq!(m_str(&doc, "mode"), Some("global"));
+    assert_eq!(m_u64(&doc, "routing-mark"), Some(0x0020_0000));
     let tun = doc
         .get(ykey("tun"))
         .and_then(Value::as_mapping)
         .expect("tun");
-    assert_eq!(m_bool(tun, "enable"), Some(false));
+    assert_eq!(m_bool(tun, "enable"), Some(true));
 }

@@ -26,17 +26,7 @@ export type AppRoutingMode = 'off' | 'bypass' | 'allowlist';
 
 export const APP_ROUTING_MODE_VALUES = ['off', 'bypass', 'allowlist'] as const;
 
-/** Detected network environment for OpenClash-aware smart proxy auto-toggle. */
-export type SmartNetworkEnv = 'openclash' | 'trusted_wifi' | 'external' | 'unknown';
-
-export const SMART_NETWORK_ENV_VALUES = [
-  'openclash',
-  'trusted_wifi',
-  'external',
-  'unknown',
-] as const;
-
-/** OpenClash-inspired Mihomo core configuration options. */
+/** Advanced Mihomo core configuration options. */
 export interface ProxyAdvancedConfig {
   ipv6: boolean;
   tunStack: TunStack;
@@ -68,29 +58,9 @@ export interface ToggleAppPackageParams {
   routed?: boolean;
 }
 
-/** OpenClash-aware smart proxy auto-toggle preferences. */
-export interface SmartToggleConfig {
-  enabled: boolean;
-  trustedSsids: string[];
-  probeOpenclash: boolean;
-  openclashPort: number;
-  autoDisableOnLan: boolean;
-  autoEnableOutsideLan: boolean;
-}
-
-/** Live smart auto-toggle detection and pause state. */
-export interface SmartToggleRuntimeState {
-  environment: SmartNetworkEnv;
-  currentSsid?: string;
-  autoPaused: boolean;
-  reason?: string;
-}
-
-/** Combined advanced proxy settings, per-app split-tunneling, and smart auto-toggle snapshot. */
+/** Combined advanced proxy settings and per-app split-tunneling snapshot. */
 export interface ProxySettingsResponse {
   advanced: ProxyAdvancedConfig;
-  smartToggle: SmartToggleConfig;
-  smartState: SmartToggleRuntimeState;
   appRouting: AppRoutingConfig;
 }
 
@@ -106,14 +76,4 @@ export interface UpdateAdvancedConfigParams {
   logLevel?: CoreLogLevel;
   mixedPort?: number;
   quicMode?: QuicMode;
-}
-
-/** Partial or full update payload for SmartToggleConfig. */
-export interface UpdateSmartToggleParams {
-  enabled?: boolean;
-  trustedSsids?: string[];
-  probeOpenclash?: boolean;
-  openclashPort?: number;
-  autoDisableOnLan?: boolean;
-  autoEnableOutsideLan?: boolean;
 }

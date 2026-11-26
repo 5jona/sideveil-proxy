@@ -98,20 +98,20 @@ export function formatUpdatedRelative(
 }
 
 /**
- * Maps a node latency measurement in milliseconds to a semantic badge tone:
- * - `< 150ms` -> `'success'`
- * - `< 350ms` -> `'warning'`
- * - `>= 350ms` or `<= 0` -> `'danger'`
+ * Maps a node latency measurement (`unified-delay`, 2-RTT HTTP 204) in milliseconds to a semantic tone:
+ * - `< 250ms` -> `'success'`
+ * - `250..599ms` -> `'warning'`
+ * - `>= 600ms` or `<= 0` -> `'danger'`
  * - `null` / `undefined` (untested) -> `'neutral'`
  */
 export function delayTone(delayMs?: number | null): DelayBadgeTone {
   if (delayMs == null || !Number.isFinite(delayMs)) {
     return 'neutral';
   }
-  if (delayMs <= 0 || delayMs >= 350) {
+  if (delayMs <= 0 || delayMs >= 600) {
     return 'danger';
   }
-  if (delayMs < 150) {
+  if (delayMs < 250) {
     return 'success';
   }
   return 'warning';

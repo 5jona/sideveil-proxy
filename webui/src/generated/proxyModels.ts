@@ -6,20 +6,56 @@ export type ProxyMode = 'rule' | 'global' | 'direct';
 
 export const PROXY_MODE_VALUES = ['rule', 'global', 'direct'] as const;
 
-/** Android traffic capture mode. */
-export type RoutingMode = 'tun' | 'local';
-
-export const ROUTING_MODE_VALUES = ['tun', 'local'] as const;
-
 /** High-level proxy lifecycle state. */
-export type ProxyRunState = 'stopped' | 'running' | 'fallback';
+export type ProxyRunState = 'stopped' | 'running';
 
-export const PROXY_RUN_STATE_VALUES = ['stopped', 'running', 'fallback'] as const;
+export const PROXY_RUN_STATE_VALUES = ['stopped', 'running'] as const;
 
 /** Status severity for a connectivity diagnostic check. */
 export type DiagnosticStatus = 'ok' | 'warn' | 'fail';
 
 export const DIAGNOSTIC_STATUS_VALUES = ['ok', 'warn', 'fail'] as const;
+
+/** Category of a connectivity matrix probe target. */
+export type SiteProbeCategory = 'domestic' | 'global' | 'ai' | 'streaming' | 'push';
+
+export const SITE_PROBE_CATEGORY_VALUES = [
+  'domestic',
+  'global',
+  'ai',
+  'streaming',
+  'push',
+] as const;
+
+/** Reachability status of a connectivity matrix probe target. */
+export type SiteProbeStatus = 'ok' | 'restricted' | 'failed';
+
+export const SITE_PROBE_STATUS_VALUES = ['ok', 'restricted', 'failed'] as const;
+
+/** Mihomo release track for core updates. */
+export type CoreUpdateChannel = 'stable' | 'alpha';
+
+export const CORE_UPDATE_CHANNEL_VALUES = ['stable', 'alpha'] as const;
+
+/** Lifecycle phase of an asynchronous Mihomo core update. */
+export type CoreUpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'downloading'
+  | 'verifying'
+  | 'applying'
+  | 'succeeded'
+  | 'failed';
+
+export const CORE_UPDATE_PHASE_VALUES = [
+  'idle',
+  'checking',
+  'downloading',
+  'verifying',
+  'applying',
+  'succeeded',
+  'failed',
+] as const;
 
 export interface SubscriptionUserInfo {
   uploadBytes: number;
@@ -60,10 +96,8 @@ export interface ProxyStatusResponse {
   coreAvailable: boolean;
   coreVersion?: string;
   proxyMode: ProxyMode;
-  routingMode: RoutingMode;
   activeSubscriptionId?: string;
   lastError?: string;
-  fallbackActive: boolean;
   mixedPort: number;
   autoUpdateHours: number;
 }
@@ -74,10 +108,6 @@ export interface SetEnabledParams {
 
 export interface SetModeParams {
   mode: ProxyMode;
-}
-
-export interface SetRoutingModeParams {
-  routingMode: RoutingMode;
 }
 
 export interface SetAutoUpdateParams {
@@ -209,4 +239,91 @@ export interface DiagnosticsResponse {
   checkedAtMs: number;
   items: DiagnosticCheckItem[];
   coreLogTail?: string[];
+}
+
+/** Single target probe result inside the multi-site connectivity matrix. */
+export interface SiteProbeItem {
+  id: string;
+  name: string;
+  category: SiteProbeCategory;
+  status: SiteProbeStatus;
+  latencyMs?: number;
+  httpStatus?: number;
+  detail?: string;
+}
+
+/** Multi-site reachability matrix through the active proxy or direct path. */
+export interface ConnectivityTestResponse {
+  checkedAtMs: number;
+  proxyRunning: boolean;
+  sites: SiteProbeItem[];
+}
+
+/** Observed egress IP, geolocation, and ASN metadata for one network path. */
+export interface EgressIpInfo {
+  ok: boolean;
+  ip?: string;
+  country?: string;
+  region?: string;
+  city?: string;
+  isp?: string;
+  asn?: string;
+  latencyMs?: number;
+  source?: string;
+  error?: string;
+}
+
+/** Direct vs proxy egress IP comparison snapshot. */
+export interface EgressIpResponse {
+  checkedAtMs: number;
+  proxy: EgressIpInfo;
+  direct: EgressIpInfo;
+}
+
+/** Installed Mihomo core metadata and latest upstream release check details. */
+export interface CoreUpdateInfo {
+  currentVersion?: string;
+  bundledVersion?: string;
+  usingOverride: boolean;
+  hasBackup: boolean;
+  channel: CoreUpdateChannel;
+  latestVersion?: string;
+  publishedAt?: string;
+  releaseNotes?: string;
+  assetName?: string;
+  assetSize?: number;
+  downloadUrl?: string;
+  sha256?: string;
+  updateAvailable: boolean;
+  checkedAtMs?: number;
+}
+
+/** Current progress and outcome of a Mihomo core update or rollback operation. */
+export interface CoreUpdateStatusResponse {
+  phase: CoreUpdatePhase;
+  channel: CoreUpdateChannel;
+  targetVersion?: string;
+  downloadedBytes: number;
+  totalBytes?: number;
+  message?: string;
+  rolledBack: boolean;
+  info: CoreUpdateInfo;
+}
+
+/** Parameters for checking upstream Mihomo core releases. */
+export interface CheckCoreUpdateParams {
+  channel?: CoreUpdateChannel;
+  useProxy?: boolean;
+  mirrorPrefix?: string;
+}
+
+/** Parameters for downloading, verifying, and applying a Mihomo core update. */
+export interface StartCoreUpdateParams {
+  channel?: CoreUpdateChannel;
+  useProxy?: boolean;
+  mirrorPrefix?: string;
+  downloadUrl?: string;
+  assetName?: string;
+  targetVersion?: string;
+  sha256?: string;
 }

@@ -1,5 +1,6 @@
 //! Async HTTP REST client for the local Mihomo External Controller API.
 
+mod delay;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -125,12 +126,8 @@ impl MihomoApiClient {
         check_empty_ok(resp).await
     }
 
-    /// Fetches live strategy groups and node states from `GET /proxies`, ordered by `group_order`.
-    pub async fn list_groups(
-        &self,
-        group_order: &[String],
-        include_global: bool,
-    ) -> Result<Vec<ProxyGroupView>, MihomoApiError> {
+    /// Fetches the raw `/proxies` table from Mihomo's External Controller.
+    async fn fetch_raw_proxies(&self) -> Result<HashMap<String, RawProxyEntry>, MihomoApiError> {
         let resp = self
             .client
             .get(format!("{}/proxies", self.base_url))
@@ -145,11 +142,17 @@ impl MihomoApiClient {
             });
         }
         let parsed: ProxiesResp = resp.json().await?;
-        Ok(build_group_views(
-            &parsed.proxies,
-            group_order,
-            include_global,
-        ))
+        Ok(parsed.proxies)
+    }
+
+    /// Fetches live strategy groups and node states from `GET /proxies`, ordered by `group_order`.
+    pub async fn list_groups(
+        &self,
+        group_order: &[String],
+        include_global: bool,
+    ) -> Result<Vec<ProxyGroupView>, MihomoApiError> {
+        let proxies = self.fetch_raw_proxies().await?;
+        Ok(build_group_views(&proxies, group_order, include_global))
     }
 
     /// Closes all active connections via `DELETE /connections` to flush stale routes.

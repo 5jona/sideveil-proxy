@@ -1,0 +1,46 @@
+{
+  "checkedAtMs": 1700000010000,
+  "proxyRunning": true,
+  "sites": [
+    {
+      "id": "baidu",
+      "name": "Baidu",
+      "category": "domestic",
+      "status": "ok",
+      "latencyMs": 28,
+      "httpStatus": 200
+    },
+    {
+      "id": "google",
+      "name": "Google",
+      "category": "global",
+      "status": "ok",
+      "latencyMs": 142,
+      "httpStatus": 204
+    },
+    {
+      "id": "openai",
+      "name": "ChatGPT",
+      "category": "ai",
+      "status": "restricted",
+      "latencyMs": 195,
+      "httpStatus": 403,
+      "detail": "Region or ASN restricted"
+    },
+    {
+      "id": "netflix",
+      "name": "Netflix",
+      "category": "streaming",
+      "status": "ok",
+      "latencyMs": 168,
+      "httpStatus": 200
+    },
+    {
+      "id": "fcm",
+      "name": "FCM",
+      "category": "push",
+      "status": "ok",
+      "latencyMs": 115
+    }
+  ]
+}

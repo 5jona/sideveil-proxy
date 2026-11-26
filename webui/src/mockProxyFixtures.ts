@@ -3,7 +3,6 @@
  * for browser preview and contract tests.
  */
 
-import { sanitizePackageList } from './appRoutingHelpers.ts';
 import {
   PROXY_DEFAULTS,
   type ProxyGroupView,
@@ -12,7 +11,6 @@ import {
   type ProxyStatusResponse,
   type SubscriptionSummary,
   type UpdateAdvancedConfigParams,
-  type UpdateSmartToggleParams,
 } from './types.ts';
 
 export const BASE_NODES: readonly ProxyNodeView[] = [
@@ -26,11 +24,9 @@ export function createInitialMockStatus(): ProxyStatusResponse {
   return {
     running: true,
     coreAvailable: true,
-    coreVersion: 'mihomo-1.19.3-alpha (android-arm64)',
+    coreVersion: 'v1.19.34',
     proxyMode: 'rule',
-    routingMode: 'tun',
     activeSubscriptionId: 'sub-demo-a',
-    fallbackActive: false,
     mixedPort: PROXY_DEFAULTS.DEFAULT_MIXED_PORT,
     autoUpdateHours: PROXY_DEFAULTS.DEFAULT_AUTO_UPDATE_HOURS,
   };
@@ -136,8 +132,6 @@ export function cloneStatus(status: ProxyStatusResponse): ProxyStatusResponse {
     running: status.running,
     coreAvailable: status.coreAvailable,
     proxyMode: status.proxyMode,
-    routingMode: status.routingMode,
-    fallbackActive: status.fallbackActive,
     mixedPort: status.mixedPort,
     autoUpdateHours: status.autoUpdateHours,
     ...(status.coreVersion !== undefined ? { coreVersion: status.coreVersion } : {}),
@@ -149,7 +143,7 @@ export function cloneStatus(status: ProxyStatusResponse): ProxyStatusResponse {
 }
 
 export function redactDisplayUrl(rawUrl?: string): string | undefined {
-  if (!rawUrl || typeof rawUrl !== 'string') return undefined;
+  if (!rawUrl?.trim()) return undefined;
   try {
     const parsed = new URL(rawUrl.trim());
     return `${parsed.protocol}//${parsed.host}`;
@@ -180,20 +174,6 @@ export function createInitialMockSettings(): ProxySettingsResponse {
       mixedPort: PROXY_DEFAULTS.DEFAULT_MIXED_PORT,
       quicMode: 'reject',
     },
-    smartToggle: {
-      enabled: false,
-      trustedSsids: ['HomeWifi-5G'],
-      probeOpenclash: true,
-      openclashPort: PROXY_DEFAULTS.DEFAULT_OPENCLASH_PORT,
-      autoDisableOnLan: true,
-      autoEnableOutsideLan: true,
-    },
-    smartState: {
-      environment: 'external',
-      currentSsid: 'Cafe-Guest',
-      autoPaused: false,
-      reason: 'External network detected',
-    },
     appRouting: {
       mode: 'off',
       packages: [],
@@ -204,18 +184,6 @@ export function createInitialMockSettings(): ProxySettingsResponse {
 export function cloneSettings(settings: ProxySettingsResponse): ProxySettingsResponse {
   return {
     advanced: { ...settings.advanced },
-    smartToggle: {
-      ...settings.smartToggle,
-      trustedSsids: [...settings.smartToggle.trustedSsids],
-    },
-    smartState: {
-      environment: settings.smartState.environment,
-      autoPaused: settings.smartState.autoPaused,
-      ...(settings.smartState.currentSsid !== undefined
-        ? { currentSsid: settings.smartState.currentSsid }
-        : {}),
-      ...(settings.smartState.reason !== undefined ? { reason: settings.smartState.reason } : {}),
-    },
     appRouting: {
       mode: settings.appRouting.mode,
       packages: [...settings.appRouting.packages],
@@ -243,30 +211,5 @@ export function applyMockAdvancedConfig(
     const port = Math.round(patch.mixedPort);
     settings.advanced.mixedPort =
       port === 0 ? PROXY_DEFAULTS.DEFAULT_MIXED_PORT : Math.min(65535, Math.max(1024, port));
-  }
-}
-
-export function applyMockSmartToggle(
-  settings: ProxySettingsResponse,
-  patch: UpdateSmartToggleParams | undefined,
-): void {
-  if (!patch) return;
-  if (typeof patch.enabled === 'boolean') settings.smartToggle.enabled = patch.enabled;
-  if (Array.isArray(patch.trustedSsids)) {
-    settings.smartToggle.trustedSsids = sanitizePackageList(patch.trustedSsids);
-  }
-  if (typeof patch.probeOpenclash === 'boolean') {
-    settings.smartToggle.probeOpenclash = patch.probeOpenclash;
-  }
-  if (typeof patch.openclashPort === 'number' && Number.isFinite(patch.openclashPort)) {
-    const port = Math.round(patch.openclashPort);
-    settings.smartToggle.openclashPort =
-      port < 1 ? PROXY_DEFAULTS.DEFAULT_OPENCLASH_PORT : Math.min(65535, port);
-  }
-  if (typeof patch.autoDisableOnLan === 'boolean') {
-    settings.smartToggle.autoDisableOnLan = patch.autoDisableOnLan;
-  }
-  if (typeof patch.autoEnableOutsideLan === 'boolean') {
-    settings.smartToggle.autoEnableOutsideLan = patch.autoEnableOutsideLan;
   }
 }

@@ -105,6 +105,15 @@ pub fn parse_static_groups_for_mode(
     Ok(groups)
 }
 
+fn resolve_selected(saved: &BTreeMap<String, String>, group: &str, members: &[String]) -> String {
+    saved
+        .get(group)
+        .filter(|name| members.iter().any(|m| m == *name))
+        .cloned()
+        .or_else(|| members.first().cloned())
+        .unwrap_or_default()
+}
+
 fn build_static_global_group(
     groups: &[ProxyGroupView],
     proxy_order: &[String],
@@ -130,16 +139,10 @@ fn build_static_global_group(
             alive: true,
         })
         .collect();
-    let selected = saved_selections
-        .get("GLOBAL")
-        .filter(|saved| members.iter().any(|m| m == *saved))
-        .cloned()
-        .or_else(|| members.first().cloned())
-        .unwrap_or_default();
     ProxyGroupView {
         name: "GLOBAL".to_owned(),
         group_type: "Selector".to_owned(),
-        selected,
+        selected: resolve_selected(saved_selections, "GLOBAL", &members),
         selectable: true,
         nodes,
     }
@@ -224,16 +227,10 @@ fn build_static_group(
             alive: true,
         })
         .collect();
-    let selected = saved_selections
-        .get(name)
-        .filter(|saved| members.iter().any(|m| m == *saved))
-        .cloned()
-        .or_else(|| members.first().cloned())
-        .unwrap_or_default();
     Some(ProxyGroupView {
         name: name.to_owned(),
         group_type,
-        selected,
+        selected: resolve_selected(saved_selections, name, &members),
         selectable,
         nodes,
     })
@@ -256,16 +253,10 @@ fn build_fallback_group(
             alive: true,
         })
         .collect();
-    let selected = saved_selections
-        .get("PROXY")
-        .filter(|saved| proxy_order.iter().any(|m| m == *saved))
-        .cloned()
-        .or_else(|| proxy_order.first().cloned())
-        .unwrap_or_default();
     ProxyGroupView {
         name: "PROXY".to_owned(),
         group_type: "Selector".to_owned(),
-        selected,
+        selected: resolve_selected(saved_selections, "PROXY", proxy_order),
         selectable: true,
         nodes,
     }

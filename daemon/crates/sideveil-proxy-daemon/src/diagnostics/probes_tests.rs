@@ -1,7 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr};
 
 use proxy_core::rpc::DiagnosticStatus;
-use proxy_core::types::{DnsEnhancedMode, RoutingMode};
+use proxy_core::types::DnsEnhancedMode;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -13,32 +13,20 @@ fn dns_hijack_flags_real_ip_under_tun_fake_ip_and_allows_redir_host() {
     let fake_v4 = IpAddr::V4(Ipv4Addr::new(198, 19, 0, 5));
     let fake_v6: IpAddr = "fc00::42".parse().expect("v6");
 
-    let leak = evaluate_dns_hijack_ip(real_ip, true, RoutingMode::Tun, DnsEnhancedMode::FakeIp, 5);
+    let leak = evaluate_dns_hijack_ip(real_ip, true, DnsEnhancedMode::FakeIp, 5);
     assert_eq!(leak.status, DiagnosticStatus::Fail);
     assert!(leak.summary.contains("non-Fake-IP"));
 
-    let ok_v4 = evaluate_dns_hijack_ip(fake_v4, true, RoutingMode::Tun, DnsEnhancedMode::FakeIp, 3);
+    let ok_v4 = evaluate_dns_hijack_ip(fake_v4, true, DnsEnhancedMode::FakeIp, 3);
     assert_eq!(ok_v4.status, DiagnosticStatus::Ok);
-    let ok_v6 = evaluate_dns_hijack_ip(fake_v6, true, RoutingMode::Tun, DnsEnhancedMode::FakeIp, 3);
+    let ok_v6 = evaluate_dns_hijack_ip(fake_v6, true, DnsEnhancedMode::FakeIp, 3);
     assert_eq!(ok_v6.status, DiagnosticStatus::Ok);
 
-    let ok_redir = evaluate_dns_hijack_ip(
-        real_ip,
-        true,
-        RoutingMode::Tun,
-        DnsEnhancedMode::RedirHost,
-        4,
-    );
+    let ok_redir = evaluate_dns_hijack_ip(real_ip, true, DnsEnhancedMode::RedirHost, 4);
     assert_eq!(ok_redir.status, DiagnosticStatus::Ok);
 
-    let ok_local = evaluate_dns_hijack_ip(
-        real_ip,
-        true,
-        RoutingMode::Local,
-        DnsEnhancedMode::FakeIp,
-        4,
-    );
-    assert_eq!(ok_local.status, DiagnosticStatus::Ok);
+    let ok_stopped = evaluate_dns_hijack_ip(real_ip, false, DnsEnhancedMode::FakeIp, 4);
+    assert_eq!(ok_stopped.status, DiagnosticStatus::Ok);
 }
 
 #[tokio::test]

@@ -13,20 +13,11 @@
       ],
       "description": "ClashMeta (Mihomo) traffic routing mode."
     },
-    "RoutingMode": {
-      "type": "string",
-      "enum": [
-        "tun",
-        "local"
-      ],
-      "description": "Android traffic capture mode."
-    },
     "ProxyRunState": {
       "type": "string",
       "enum": [
         "stopped",
-        "running",
-        "fallback"
+        "running"
       ],
       "description": "High-level proxy lifecycle state."
     },
@@ -84,15 +75,46 @@
       ],
       "description": "Status severity for a connectivity diagnostic check."
     },
-    "SmartNetworkEnv": {
+    "SiteProbeCategory": {
       "type": "string",
       "enum": [
-        "openclash",
-        "trusted_wifi",
-        "external",
-        "unknown"
+        "domestic",
+        "global",
+        "ai",
+        "streaming",
+        "push"
       ],
-      "description": "Detected network environment for OpenClash-aware smart proxy auto-toggle."
+      "description": "Category of a connectivity matrix probe target."
+    },
+    "SiteProbeStatus": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "restricted",
+        "failed"
+      ],
+      "description": "Reachability status of a connectivity matrix probe target."
+    },
+    "CoreUpdateChannel": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "alpha"
+      ],
+      "description": "Mihomo release track for core updates."
+    },
+    "CoreUpdatePhase": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "checking",
+        "downloading",
+        "verifying",
+        "applying",
+        "succeeded",
+        "failed"
+      ],
+      "description": "Lifecycle phase of an asynchronous Mihomo core update."
     },
     "SubscriptionUserInfo": {
       "type": "object",
@@ -278,9 +300,6 @@
         "proxyMode": {
           "$ref": "#/$defs/ProxyMode"
         },
-        "routingMode": {
-          "$ref": "#/$defs/RoutingMode"
-        },
         "activeSubscriptionId": {
           "anyOf": [
             {
@@ -301,9 +320,6 @@
             }
           ]
         },
-        "fallbackActive": {
-          "type": "boolean"
-        },
         "mixedPort": {
           "type": "integer",
           "minimum": 0,
@@ -320,8 +336,6 @@
         "running",
         "coreAvailable",
         "proxyMode",
-        "routingMode",
-        "fallbackActive",
         "mixedPort",
         "autoUpdateHours"
       ]
@@ -348,18 +362,6 @@
       "additionalProperties": false,
       "required": [
         "mode"
-      ]
-    },
-    "SetRoutingModeParams": {
-      "type": "object",
-      "properties": {
-        "routingMode": {
-          "$ref": "#/$defs/RoutingMode"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "routingMode"
       ]
     },
     "SetAutoUpdateParams": {
@@ -989,7 +991,7 @@
         "mixedPort",
         "quicMode"
       ],
-      "description": "OpenClash-inspired Mihomo core configuration options."
+      "description": "Advanced Mihomo core configuration options."
     },
     "AppRoutingConfig": {
       "type": "object",
@@ -1054,51 +1056,96 @@
       ],
       "description": "Toggle or explicitly set whether an Android package is routed through the proxy."
     },
-    "SmartToggleConfig": {
+    "SiteProbeItem": {
       "type": "object",
       "properties": {
-        "enabled": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "category": {
+          "$ref": "#/$defs/SiteProbeCategory"
+        },
+        "status": {
+          "$ref": "#/$defs/SiteProbeStatus"
+        },
+        "latencyMs": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "httpStatus": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "category",
+        "status"
+      ],
+      "description": "Single target probe result inside the multi-site connectivity matrix."
+    },
+    "ConnectivityTestResponse": {
+      "type": "object",
+      "properties": {
+        "checkedAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "proxyRunning": {
           "type": "boolean"
         },
-        "trustedSsids": {
+        "sites": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/SiteProbeItem"
           }
-        },
-        "probeOpenclash": {
-          "type": "boolean"
-        },
-        "openclashPort": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 65535
-        },
-        "autoDisableOnLan": {
-          "type": "boolean"
-        },
-        "autoEnableOutsideLan": {
-          "type": "boolean"
         }
       },
       "additionalProperties": false,
       "required": [
-        "enabled",
-        "trustedSsids",
-        "probeOpenclash",
-        "openclashPort",
-        "autoDisableOnLan",
-        "autoEnableOutsideLan"
+        "checkedAtMs",
+        "proxyRunning",
+        "sites"
       ],
-      "description": "OpenClash-aware smart proxy auto-toggle preferences."
+      "description": "Multi-site reachability matrix through the active proxy or direct path."
     },
-    "SmartToggleRuntimeState": {
+    "EgressIpInfo": {
       "type": "object",
       "properties": {
-        "environment": {
-          "$ref": "#/$defs/SmartNetworkEnv"
+        "ok": {
+          "type": "boolean"
         },
-        "currentSsid": {
+        "ip": {
           "anyOf": [
             {
               "type": "string"
@@ -1108,10 +1155,78 @@
             }
           ]
         },
-        "autoPaused": {
-          "type": "boolean"
+        "country": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "reason": {
+        "region": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "city": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "isp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "asn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "latencyMs": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
           "anyOf": [
             {
               "type": "string"
@@ -1124,22 +1239,339 @@
       },
       "additionalProperties": false,
       "required": [
-        "environment",
-        "autoPaused"
+        "ok"
       ],
-      "description": "Live smart auto-toggle detection and pause state."
+      "description": "Observed egress IP, geolocation, and ASN metadata for one network path."
+    },
+    "EgressIpResponse": {
+      "type": "object",
+      "properties": {
+        "checkedAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "proxy": {
+          "$ref": "#/$defs/EgressIpInfo"
+        },
+        "direct": {
+          "$ref": "#/$defs/EgressIpInfo"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "checkedAtMs",
+        "proxy",
+        "direct"
+      ],
+      "description": "Direct vs proxy egress IP comparison snapshot."
+    },
+    "CoreUpdateInfo": {
+      "type": "object",
+      "properties": {
+        "currentVersion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bundledVersion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usingOverride": {
+          "type": "boolean"
+        },
+        "hasBackup": {
+          "type": "boolean"
+        },
+        "channel": {
+          "$ref": "#/$defs/CoreUpdateChannel"
+        },
+        "latestVersion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "publishedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "releaseNotes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "assetName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "assetSize": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "downloadUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updateAvailable": {
+          "type": "boolean"
+        },
+        "checkedAtMs": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "usingOverride",
+        "hasBackup",
+        "channel",
+        "updateAvailable"
+      ],
+      "description": "Installed Mihomo core metadata and latest upstream release check details."
+    },
+    "CoreUpdateStatusResponse": {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "$ref": "#/$defs/CoreUpdatePhase"
+        },
+        "channel": {
+          "$ref": "#/$defs/CoreUpdateChannel"
+        },
+        "targetVersion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "downloadedBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalBytes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rolledBack": {
+          "type": "boolean"
+        },
+        "info": {
+          "$ref": "#/$defs/CoreUpdateInfo"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "phase",
+        "channel",
+        "downloadedBytes",
+        "rolledBack",
+        "info"
+      ],
+      "description": "Current progress and outcome of a Mihomo core update or rollback operation."
+    },
+    "CheckCoreUpdateParams": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CoreUpdateChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "useProxy": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mirrorPrefix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "Parameters for checking upstream Mihomo core releases."
+    },
+    "StartCoreUpdateParams": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CoreUpdateChannel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "useProxy": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mirrorPrefix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "downloadUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "assetName": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "targetVersion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "Parameters for downloading, verifying, and applying a Mihomo core update."
     },
     "ProxySettingsResponse": {
       "type": "object",
       "properties": {
         "advanced": {
           "$ref": "#/$defs/ProxyAdvancedConfig"
-        },
-        "smartToggle": {
-          "$ref": "#/$defs/SmartToggleConfig"
-        },
-        "smartState": {
-          "$ref": "#/$defs/SmartToggleRuntimeState"
         },
         "appRouting": {
           "$ref": "#/$defs/AppRoutingConfig"
@@ -1148,11 +1580,9 @@
       "additionalProperties": false,
       "required": [
         "advanced",
-        "smartToggle",
-        "smartState",
         "appRouting"
       ],
-      "description": "Combined advanced proxy settings, per-app split-tunneling, and smart auto-toggle snapshot."
+      "description": "Combined advanced proxy settings and per-app split-tunneling snapshot."
     },
     "UpdateAdvancedConfigParams": {
       "type": "object",
@@ -1262,78 +1692,6 @@
       },
       "additionalProperties": false,
       "description": "Partial or full update payload for ProxyAdvancedConfig."
-    },
-    "UpdateSmartToggleParams": {
-      "type": "object",
-      "properties": {
-        "enabled": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "trustedSsids": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "probeOpenclash": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "openclashPort": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 65535
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "autoDisableOnLan": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "autoEnableOutsideLan": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "additionalProperties": false,
-      "description": "Partial or full update payload for SmartToggleConfig."
     }
   }
 }

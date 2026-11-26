@@ -11,18 +11,6 @@
     "mixedPort": 7890,
     "quicMode": "reject"
   },
-  "smartToggle": {
-    "enabled": false,
-    "trustedSsids": [],
-    "probeOpenclash": true,
-    "openclashPort": 9090,
-    "autoDisableOnLan": true,
-    "autoEnableOutsideLan": true
-  },
-  "smartState": {
-    "environment": "unknown",
-    "autoPaused": false
-  },
   "appRouting": {
     "mode": "off",
     "packages": []

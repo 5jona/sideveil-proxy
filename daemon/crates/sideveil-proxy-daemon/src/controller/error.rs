@@ -75,6 +75,14 @@ pub(super) enum ControllerError {
         stderr_tail: String,
     },
 
+    /// Android TUN interface setup, iptables/ip-rule apply, or post-TUN canary failed.
+    #[error("TUN activation failed and rolled back cleanly: {0}")]
+    TunActivationFailed(String),
+
+    /// Mihomo core update check, download, verification, or rollback failed.
+    #[error("{0}")]
+    CoreUpdate(String),
+
     /// Runtime Mihomo configuration synthesis failed.
     #[error("{0}")]
     ConfigGen(#[from] ConfigGenError),
@@ -110,10 +118,12 @@ impl ControllerError {
             Self::NoActiveSubscription => error_codes::NO_ACTIVE_SUBSCRIPTION,
             Self::CoreBinaryMissing(_) => error_codes::CORE_UNAVAILABLE,
             Self::CoreNotRunning => error_codes::CORE_NOT_RUNNING,
-            Self::CoreSpawn(_) | Self::CoreNotReady { .. } => error_codes::CORE_START_FAILED,
+            Self::CoreSpawn(_) | Self::CoreNotReady { .. } | Self::TunActivationFailed(_) => {
+                error_codes::CORE_START_FAILED
+            }
             Self::MihomoApi(_) => error_codes::MIHOMO_API_ERROR,
             Self::StateIo(_) => error_codes::STATE_IO_ERROR,
-            Self::Io(_) | Self::Csprng(_) => error_codes::INTERNAL_ERROR,
+            Self::CoreUpdate(_) | Self::Io(_) | Self::Csprng(_) => error_codes::INTERNAL_ERROR,
         }
     }
 }

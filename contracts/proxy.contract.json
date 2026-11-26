@@ -12,7 +12,6 @@
         "PLUGIN_ID": { "value": "sideveil.proxy", "type": "string" },
         "DEFAULT_MIXED_PORT": { "value": 7890, "type": "u16" },
         "DEFAULT_CONTROLLER_PORT": { "value": 19090, "type": "u16" },
-        "DEFAULT_OPENCLASH_PORT": { "value": 9090, "type": "u16" },
         "DEFAULT_AUTO_UPDATE_HOURS": { "value": 24, "type": "u32" },
         "DEFAULT_DELAY_TEST_URL": { "value": "http://www.gstatic.com/generate_204", "type": "string" },
         "DEFAULT_DELAY_TIMEOUT_MS": { "value": 5000, "type": "u32" }
@@ -44,15 +43,10 @@
       "renameAll": "camelCase",
       "variants": [{ "name": "Rule" }, { "name": "Global" }, { "name": "Direct" }]
     },
-    "RoutingMode": {
-      "doc": "Android traffic capture mode.",
-      "renameAll": "camelCase",
-      "variants": [{ "name": "Tun" }, { "name": "Local" }]
-    },
     "ProxyRunState": {
       "doc": "High-level proxy lifecycle state.",
       "renameAll": "camelCase",
-      "variants": [{ "name": "Stopped" }, { "name": "Running" }, { "name": "Fallback" }]
+      "variants": [{ "name": "Stopped" }, { "name": "Running" }]
     },
     "TunStack": {
       "doc": "Mihomo TUN userspace TCP/IP stack implementation.",
@@ -90,14 +84,38 @@
       "renameAll": "camelCase",
       "variants": [{ "name": "Ok" }, { "name": "Warn" }, { "name": "Fail" }]
     },
-    "SmartNetworkEnv": {
-      "doc": "Detected network environment for OpenClash-aware smart proxy auto-toggle.",
-      "renameAll": "snake_case",
+    "SiteProbeCategory": {
+      "doc": "Category of a connectivity matrix probe target.",
+      "renameAll": "camelCase",
       "variants": [
-        { "name": "Openclash" },
-        { "name": "TrustedWifi" },
-        { "name": "External" },
-        { "name": "Unknown" }
+        { "name": "Domestic" },
+        { "name": "Global" },
+        { "name": "Ai" },
+        { "name": "Streaming" },
+        { "name": "Push" }
+      ]
+    },
+    "SiteProbeStatus": {
+      "doc": "Reachability status of a connectivity matrix probe target.",
+      "renameAll": "camelCase",
+      "variants": [{ "name": "Ok" }, { "name": "Restricted" }, { "name": "Failed" }]
+    },
+    "CoreUpdateChannel": {
+      "doc": "Mihomo release track for core updates.",
+      "renameAll": "camelCase",
+      "variants": [{ "name": "Stable" }, { "name": "Alpha" }]
+    },
+    "CoreUpdatePhase": {
+      "doc": "Lifecycle phase of an asynchronous Mihomo core update.",
+      "renameAll": "camelCase",
+      "variants": [
+        { "name": "Idle" },
+        { "name": "Checking" },
+        { "name": "Downloading" },
+        { "name": "Verifying" },
+        { "name": "Applying" },
+        { "name": "Succeeded" },
+        { "name": "Failed" }
       ]
     }
   },
@@ -156,10 +174,8 @@
         { "name": "core_available", "type": "bool" },
         { "name": "core_version", "type": "string", "optional": true, "skipSerializingIfNone": true },
         { "name": "proxy_mode", "type": { "ref": "ProxyMode" } },
-        { "name": "routing_mode", "type": { "ref": "RoutingMode" } },
         { "name": "active_subscription_id", "type": "string", "optional": true, "skipSerializingIfNone": true },
         { "name": "last_error", "type": "string", "optional": true, "skipSerializingIfNone": true },
-        { "name": "fallback_active", "type": "bool" },
         { "name": "mixed_port", "type": "u16" },
         { "name": "auto_update_hours", "type": "u32" }
       ]
@@ -173,11 +189,6 @@
       "renameAll": "camelCase",
       "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
       "fields": [{ "name": "mode", "type": { "ref": "ProxyMode" } }]
-    },
-    "SetRoutingModeParams": {
-      "renameAll": "camelCase",
-      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
-      "fields": [{ "name": "routing_mode", "type": { "ref": "RoutingMode" } }]
     },
     "SetAutoUpdateParams": {
       "renameAll": "camelCase",
@@ -366,7 +377,7 @@
       ]
     },
     "ProxyAdvancedConfig": {
-      "doc": "OpenClash-inspired Mihomo core configuration options.",
+      "doc": "Advanced Mihomo core configuration options.",
       "renameAll": "camelCase",
       "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
       "fields": [
@@ -409,38 +420,123 @@
         { "name": "routed", "type": "bool", "optional": true, "skipSerializingIfNone": true }
       ]
     },
-    "SmartToggleConfig": {
-      "doc": "OpenClash-aware smart proxy auto-toggle preferences.",
+    "SiteProbeItem": {
+      "doc": "Single target probe result inside the multi-site connectivity matrix.",
       "renameAll": "camelCase",
       "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
       "fields": [
-        { "name": "enabled", "type": "bool" },
-        { "name": "trusted_ssids", "type": { "list": "string" } },
-        { "name": "probe_openclash", "type": "bool" },
-        { "name": "openclash_port", "type": "u16" },
-        { "name": "auto_disable_on_lan", "type": "bool" },
-        { "name": "auto_enable_outside_lan", "type": "bool" }
+        { "name": "id", "type": "string" },
+        { "name": "name", "type": "string" },
+        { "name": "category", "type": { "ref": "SiteProbeCategory" } },
+        { "name": "status", "type": { "ref": "SiteProbeStatus" } },
+        { "name": "latency_ms", "type": "u64", "optional": true, "skipSerializingIfNone": true },
+        { "name": "http_status", "type": "u16", "optional": true, "skipSerializingIfNone": true },
+        { "name": "detail", "type": "string", "optional": true, "skipSerializingIfNone": true }
       ]
     },
-    "SmartToggleRuntimeState": {
-      "doc": "Live smart auto-toggle detection and pause state.",
+    "ConnectivityTestResponse": {
+      "doc": "Multi-site reachability matrix through the active proxy or direct path.",
       "renameAll": "camelCase",
       "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
       "fields": [
-        { "name": "environment", "type": { "ref": "SmartNetworkEnv" } },
-        { "name": "current_ssid", "type": "string", "optional": true, "skipSerializingIfNone": true },
-        { "name": "auto_paused", "type": "bool" },
-        { "name": "reason", "type": "string", "optional": true, "skipSerializingIfNone": true }
+        { "name": "checked_at_ms", "type": "u64" },
+        { "name": "proxy_running", "type": "bool" },
+        { "name": "sites", "type": { "list": { "ref": "SiteProbeItem" } } }
+      ]
+    },
+    "EgressIpInfo": {
+      "doc": "Observed egress IP, geolocation, and ASN metadata for one network path.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Default", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "ok", "type": "bool" },
+        { "name": "ip", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "country", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "region", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "city", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "isp", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "asn", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "latency_ms", "type": "u64", "optional": true, "skipSerializingIfNone": true },
+        { "name": "source", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "error", "type": "string", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "EgressIpResponse": {
+      "doc": "Direct vs proxy egress IP comparison snapshot.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "checked_at_ms", "type": "u64" },
+        { "name": "proxy", "type": { "ref": "EgressIpInfo" } },
+        { "name": "direct", "type": { "ref": "EgressIpInfo" } }
+      ]
+    },
+    "CoreUpdateInfo": {
+      "doc": "Installed Mihomo core metadata and latest upstream release check details.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "current_version", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "bundled_version", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "using_override", "type": "bool" },
+        { "name": "has_backup", "type": "bool" },
+        { "name": "channel", "type": { "ref": "CoreUpdateChannel" } },
+        { "name": "latest_version", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "published_at", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "release_notes", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "asset_name", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "asset_size", "type": "u64", "optional": true, "skipSerializingIfNone": true },
+        { "name": "download_url", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "sha256", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "update_available", "type": "bool" },
+        { "name": "checked_at_ms", "type": "u64", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "CoreUpdateStatusResponse": {
+      "doc": "Current progress and outcome of a Mihomo core update or rollback operation.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "phase", "type": { "ref": "CoreUpdatePhase" } },
+        { "name": "channel", "type": { "ref": "CoreUpdateChannel" } },
+        { "name": "target_version", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "downloaded_bytes", "type": "u64" },
+        { "name": "total_bytes", "type": "u64", "optional": true, "skipSerializingIfNone": true },
+        { "name": "message", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "rolled_back", "type": "bool" },
+        { "name": "info", "type": { "ref": "CoreUpdateInfo" } }
+      ]
+    },
+    "CheckCoreUpdateParams": {
+      "doc": "Parameters for checking upstream Mihomo core releases.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Default", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "channel", "type": { "ref": "CoreUpdateChannel" }, "optional": true, "skipSerializingIfNone": true },
+        { "name": "use_proxy", "type": "bool", "optional": true, "skipSerializingIfNone": true },
+        { "name": "mirror_prefix", "type": "string", "optional": true, "skipSerializingIfNone": true }
+      ]
+    },
+    "StartCoreUpdateParams": {
+      "doc": "Parameters for downloading, verifying, and applying a Mihomo core update.",
+      "renameAll": "camelCase",
+      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Default", "Serialize", "Deserialize"],
+      "fields": [
+        { "name": "channel", "type": { "ref": "CoreUpdateChannel" }, "optional": true, "skipSerializingIfNone": true },
+        { "name": "use_proxy", "type": "bool", "optional": true, "skipSerializingIfNone": true },
+        { "name": "mirror_prefix", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "download_url", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "asset_name", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "target_version", "type": "string", "optional": true, "skipSerializingIfNone": true },
+        { "name": "sha256", "type": "string", "optional": true, "skipSerializingIfNone": true }
       ]
     },
     "ProxySettingsResponse": {
-      "doc": "Combined advanced proxy settings, per-app split-tunneling, and smart auto-toggle snapshot.",
+      "doc": "Combined advanced proxy settings and per-app split-tunneling snapshot.",
       "renameAll": "camelCase",
       "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Serialize", "Deserialize"],
       "fields": [
         { "name": "advanced", "type": { "ref": "ProxyAdvancedConfig" } },
-        { "name": "smart_toggle", "type": { "ref": "SmartToggleConfig" } },
-        { "name": "smart_state", "type": { "ref": "SmartToggleRuntimeState" } },
         { "name": "app_routing", "type": { "ref": "AppRoutingConfig" }, "default": {} }
       ]
     },
@@ -460,39 +556,30 @@
         { "name": "mixed_port", "type": "u16", "optional": true, "skipSerializingIfNone": true },
         { "name": "quic_mode", "type": { "ref": "QuicMode" }, "optional": true, "skipSerializingIfNone": true }
       ]
-    },
-    "UpdateSmartToggleParams": {
-      "doc": "Partial or full update payload for SmartToggleConfig.",
-      "renameAll": "camelCase",
-      "rustDerives": ["Debug", "Clone", "PartialEq", "Eq", "Default", "Serialize", "Deserialize"],
-      "fields": [
-        { "name": "enabled", "type": "bool", "optional": true, "skipSerializingIfNone": true },
-        { "name": "trusted_ssids", "type": { "list": "string" }, "optional": true, "skipSerializingIfNone": true },
-        { "name": "probe_openclash", "type": "bool", "optional": true, "skipSerializingIfNone": true },
-        { "name": "openclash_port", "type": "u16", "optional": true, "skipSerializingIfNone": true },
-        { "name": "auto_disable_on_lan", "type": "bool", "optional": true, "skipSerializingIfNone": true },
-        { "name": "auto_enable_outside_lan", "type": "bool", "optional": true, "skipSerializingIfNone": true }
-      ]
     }
   },
   "rpcs": {
     "PROXY_GET_STATUS": { "method": "proxy.getStatus", "params": null, "result": { "ref": "ProxyStatusResponse" } },
     "PROXY_SET_ENABLED": { "method": "proxy.setEnabled", "params": { "ref": "SetEnabledParams" }, "result": { "ref": "ProxyStatusResponse" } },
     "PROXY_SET_MODE": { "method": "proxy.setMode", "params": { "ref": "SetModeParams" }, "result": { "ref": "ProxyStatusResponse" } },
-    "PROXY_SET_ROUTING_MODE": { "method": "proxy.setRoutingMode", "params": { "ref": "SetRoutingModeParams" }, "result": { "ref": "ProxyStatusResponse" } },
     "PROXY_SET_AUTO_UPDATE": { "method": "proxy.setAutoUpdate", "params": { "ref": "SetAutoUpdateParams" }, "result": { "ref": "ProxyStatusResponse" } },
     "PROXY_ROLLBACK_NETWORK": { "method": "proxy.rollbackNetwork", "params": null, "result": { "ref": "ProxyStatusResponse" } },
     "PROXY_GET_SETTINGS": { "method": "proxy.getSettings", "params": null, "result": { "ref": "ProxySettingsResponse" } },
     "PROXY_UPDATE_ADVANCED_CONFIG": { "method": "proxy.updateAdvancedConfig", "params": { "ref": "UpdateAdvancedConfigParams" }, "result": { "ref": "ProxySettingsResponse" } },
-    "PROXY_UPDATE_SMART_TOGGLE": { "method": "proxy.updateSmartToggle", "params": { "ref": "UpdateSmartToggleParams" }, "result": { "ref": "ProxySettingsResponse" } },
-    "PROXY_EVALUATE_SMART_TOGGLE": { "method": "proxy.evaluateSmartToggle", "params": null, "result": { "ref": "ProxySettingsResponse" } },
     "PROXY_SET_APP_ROUTING": { "method": "proxy.setAppRouting", "params": { "ref": "SetAppRoutingParams" }, "result": { "ref": "ProxySettingsResponse" } },
     "PROXY_TOGGLE_APP_PACKAGE": { "method": "proxy.toggleAppPackage", "params": { "ref": "ToggleAppPackageParams" }, "result": { "ref": "ProxySettingsResponse" } },
     "PROXY_CLOSE_CONNECTIONS": { "method": "proxy.closeConnections", "params": null, "result": { "ref": "CloseConnectionsResponse" } },
     "PROXY_GET_TRAFFIC": { "method": "proxy.getTraffic", "params": null, "result": { "ref": "ProxyTrafficResponse" } },
     "PROXY_LIST_CONNECTIONS": { "method": "proxy.listConnections", "params": { "ref": "ListConnectionsParams" }, "result": { "ref": "ListConnectionsResponse" } },
     "PROXY_RUN_DIAGNOSTICS": { "method": "proxy.runDiagnostics", "params": null, "result": { "ref": "DiagnosticsResponse" } },
+    "PROXY_TEST_CONNECTIVITY": { "method": "proxy.testConnectivity", "params": null, "result": { "ref": "ConnectivityTestResponse" } },
+    "PROXY_CHECK_EGRESS_IP": { "method": "proxy.checkEgressIp", "params": null, "result": { "ref": "EgressIpResponse" } },
     "PROXY_UPDATE_SUBSCRIPTION": { "method": "proxy.updateSubscription", "params": { "ref": "UpdateSubscriptionParams" }, "result": { "ref": "SubscriptionRefreshResponse" } },
+    "CORE_CHECK_UPDATE": { "method": "core.checkUpdate", "params": { "ref": "CheckCoreUpdateParams" }, "result": { "ref": "CoreUpdateInfo" } },
+    "CORE_START_UPDATE": { "method": "core.startUpdate", "params": { "ref": "StartCoreUpdateParams" }, "result": { "ref": "CoreUpdateStatusResponse" } },
+    "CORE_GET_UPDATE_STATUS": { "method": "core.getUpdateStatus", "params": null, "result": { "ref": "CoreUpdateStatusResponse" } },
+    "CORE_ROLLBACK": { "method": "core.rollback", "params": null, "result": { "ref": "CoreUpdateStatusResponse" } },
+    "CORE_RESTORE_BUNDLED": { "method": "core.restoreBundled", "params": null, "result": { "ref": "CoreUpdateStatusResponse" } },
     "SUBSCRIPTION_LIST": { "method": "subscription.list", "params": null, "result": { "ref": "SubscriptionListResponse" } },
     "SUBSCRIPTION_IMPORT": { "method": "subscription.import", "params": { "ref": "SubscriptionImportParams" }, "result": { "ref": "SubscriptionImportResponse" } },
     "SUBSCRIPTION_REFRESH": { "method": "subscription.refresh", "params": { "ref": "SubscriptionIdParams" }, "result": { "ref": "SubscriptionRefreshResponse" } },
@@ -521,7 +608,15 @@
       "path": "../daemon/crates/proxy-core/src/generated/models.rs",
       "header": "Source: contracts/proxy.contract.json",
       "include": {
-        "enums": ["ProxyMode", "RoutingMode", "ProxyRunState", "DiagnosticStatus"],
+        "enums": [
+          "ProxyMode",
+          "ProxyRunState",
+          "DiagnosticStatus",
+          "SiteProbeCategory",
+          "SiteProbeStatus",
+          "CoreUpdateChannel",
+          "CoreUpdatePhase"
+        ],
         "structs": [
           "SubscriptionUserInfo",
           "SubscriptionSummary",
@@ -530,7 +625,6 @@
           "ProxyStatusResponse",
           "SetEnabledParams",
           "SetModeParams",
-          "SetRoutingModeParams",
           "SetAutoUpdateParams",
           "SubscriptionListResponse",
           "SubscriptionImportParams",
@@ -551,7 +645,15 @@
           "ListConnectionsParams",
           "ListConnectionsResponse",
           "DiagnosticCheckItem",
-          "DiagnosticsResponse"
+          "DiagnosticsResponse",
+          "SiteProbeItem",
+          "ConnectivityTestResponse",
+          "EgressIpInfo",
+          "EgressIpResponse",
+          "CoreUpdateInfo",
+          "CoreUpdateStatusResponse",
+          "CheckCoreUpdateParams",
+          "StartCoreUpdateParams"
         ]
       }
     },
@@ -560,15 +662,12 @@
       "path": "../daemon/crates/proxy-core/src/generated/settings.rs",
       "header": "Source: contracts/proxy.contract.json",
       "include": {
-        "enums": ["TunStack", "DnsEnhancedMode", "CoreLogLevel", "QuicMode", "AppRoutingMode", "SmartNetworkEnv"],
+        "enums": ["TunStack", "DnsEnhancedMode", "CoreLogLevel", "QuicMode", "AppRoutingMode"],
         "structs": [
           "ProxyAdvancedConfig",
           "AppRoutingConfig",
-          "SmartToggleConfig",
-          "SmartToggleRuntimeState",
           "ProxySettingsResponse",
           "UpdateAdvancedConfigParams",
-          "UpdateSmartToggleParams",
           "SetAppRoutingParams",
           "ToggleAppPackageParams"
         ]
@@ -579,7 +678,15 @@
       "path": "../webui/src/generated/proxyModels.ts",
       "header": "Source: contracts/proxy.contract.json",
       "include": {
-        "enums": ["ProxyMode", "RoutingMode", "ProxyRunState", "DiagnosticStatus"],
+        "enums": [
+          "ProxyMode",
+          "ProxyRunState",
+          "DiagnosticStatus",
+          "SiteProbeCategory",
+          "SiteProbeStatus",
+          "CoreUpdateChannel",
+          "CoreUpdatePhase"
+        ],
         "structs": [
           "SubscriptionUserInfo",
           "SubscriptionSummary",
@@ -588,7 +695,6 @@
           "ProxyStatusResponse",
           "SetEnabledParams",
           "SetModeParams",
-          "SetRoutingModeParams",
           "SetAutoUpdateParams",
           "SubscriptionListResponse",
           "SubscriptionImportParams",
@@ -609,7 +715,15 @@
           "ListConnectionsParams",
           "ListConnectionsResponse",
           "DiagnosticCheckItem",
-          "DiagnosticsResponse"
+          "DiagnosticsResponse",
+          "SiteProbeItem",
+          "ConnectivityTestResponse",
+          "EgressIpInfo",
+          "EgressIpResponse",
+          "CoreUpdateInfo",
+          "CoreUpdateStatusResponse",
+          "CheckCoreUpdateParams",
+          "StartCoreUpdateParams"
         ]
       }
     },
@@ -618,15 +732,12 @@
       "path": "../webui/src/generated/proxySettings.ts",
       "header": "Source: contracts/proxy.contract.json",
       "include": {
-        "enums": ["TunStack", "DnsEnhancedMode", "CoreLogLevel", "QuicMode", "AppRoutingMode", "SmartNetworkEnv"],
+        "enums": ["TunStack", "DnsEnhancedMode", "CoreLogLevel", "QuicMode", "AppRoutingMode"],
         "structs": [
           "ProxyAdvancedConfig",
           "AppRoutingConfig",
-          "SmartToggleConfig",
-          "SmartToggleRuntimeState",
           "ProxySettingsResponse",
           "UpdateAdvancedConfigParams",
-          "UpdateSmartToggleParams",
           "SetAppRoutingParams",
           "ToggleAppPackageParams"
         ]
@@ -638,8 +749,13 @@
       "header": "Source: contracts/proxy.contract.json",
       "imports": [
         "import type {",
+        "  CheckCoreUpdateParams,",
         "  CloseConnectionsResponse,",
+        "  ConnectivityTestResponse,",
+        "  CoreUpdateInfo,",
+        "  CoreUpdateStatusResponse,",
         "  DiagnosticsResponse,",
+        "  EgressIpResponse,",
         "  ListConnectionsParams,",
         "  ListConnectionsResponse,",
         "  NodesListResponse,",
@@ -650,7 +766,7 @@
         "  SetAutoUpdateParams,",
         "  SetEnabledParams,",
         "  SetModeParams,",
-        "  SetRoutingModeParams,",
+        "  StartCoreUpdateParams,",
         "  SubscriptionIdParams,",
         "  SubscriptionImportParams,",
         "  SubscriptionImportResponse,",
@@ -667,7 +783,6 @@
         "  SetAppRoutingParams,",
         "  ToggleAppPackageParams,",
         "  UpdateAdvancedConfigParams,",
-        "  UpdateSmartToggleParams,",
         "} from './proxySettings.ts';"
       ],
       "include": { "constants": true, "rpcs": true, "events": true },

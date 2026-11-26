@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use proxy_core::rpc::{DiagnosticCheckItem, DiagnosticStatus, DiagnosticsResponse};
-use proxy_core::types::{DnsEnhancedMode, RoutingMode};
+use proxy_core::types::DnsEnhancedMode;
 use tokio::process::Command;
 
 use self::probes::{probe_dns_hijack, probe_fcm_5228, probe_google_204};
@@ -25,8 +25,6 @@ pub struct DiagnosticsContext {
     pub mixed_port: u16,
     /// Whether the Mihomo child process is currently running.
     pub running: bool,
-    /// Active Android traffic capture mode (`tun` or `local`).
-    pub routing_mode: RoutingMode,
     /// Whether IPv6 TUN routing is enabled.
     pub ipv6_enabled: bool,
     /// Effective Mihomo DNS enhanced mode after accounting for split-tunnel overrides.
@@ -41,9 +39,9 @@ pub async fn run_diagnostics(data_dir: &Path, ctx: DiagnosticsContext) -> Diagno
     let runtime_dir = data_dir.join("runtime");
     let (private_dns, routing_rule, geodata, dns_hijack, google_204, fcm_5228) = tokio::join!(
         probe_private_dns(),
-        probe_routing_rule(ctx.running, ctx.routing_mode, ctx.ipv6_enabled),
+        probe_routing_rule(ctx.running, ctx.ipv6_enabled),
         probe_geodata(&runtime_dir),
-        probe_dns_hijack(ctx.running, ctx.routing_mode, ctx.effective_dns_mode),
+        probe_dns_hijack(ctx.running, ctx.effective_dns_mode),
         probe_google_204(ctx.mixed_port, ctx.running),
         probe_fcm_5228(ctx.mixed_port, ctx.running),
     );
@@ -117,26 +115,13 @@ async fn probe_private_dns() -> DiagnosticCheckItem {
     }
 }
 
-async fn probe_routing_rule(
-    running: bool,
-    routing_mode: RoutingMode,
-    ipv6_enabled: bool,
-) -> DiagnosticCheckItem {
+async fn probe_routing_rule(running: bool, ipv6_enabled: bool) -> DiagnosticCheckItem {
     if !running {
         return DiagnosticCheckItem {
             id: "routing_rule".to_owned(),
             status: DiagnosticStatus::Warn,
             summary: "Proxy core is stopped".to_owned(),
             detail: Some("Start proxy core to activate TUN policy routing".to_owned()),
-            latency_ms: None,
-        };
-    }
-    if routing_mode != RoutingMode::Tun {
-        return DiagnosticCheckItem {
-            id: "routing_rule".to_owned(),
-            status: DiagnosticStatus::Ok,
-            summary: "Local proxy mode active (no TUN rules required)".to_owned(),
-            detail: None,
             latency_ms: None,
         };
     }
@@ -237,7 +222,9 @@ fn file_size(path: &Path) -> Option<u64> {
 }
 
 async fn run_cmd_trimmed(program: &str, args: &[&str]) -> Option<String> {
-    let output = tokio::time::timeout(CMD_TIMEOUT, Command::new(program).args(args).output())
+    let mut cmd = Command::new(program);
+    cmd.args(args).kill_on_drop(true);
+    let output = tokio::time::timeout(CMD_TIMEOUT, cmd.output())
         .await
         .ok()?
         .ok()?;

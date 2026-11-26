@@ -49,17 +49,7 @@ pub enum AppRoutingMode {
     Allowlist,
 }
 
-/// Detected network environment for OpenClash-aware smart proxy auto-toggle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SmartNetworkEnv {
-    Openclash,
-    TrustedWifi,
-    External,
-    Unknown,
-}
-
-/// OpenClash-inspired Mihomo core configuration options.
+/// Advanced Mihomo core configuration options.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyAdvancedConfig {
@@ -104,39 +94,11 @@ pub struct ToggleAppPackageParams {
     pub routed: Option<bool>,
 }
 
-/// OpenClash-aware smart proxy auto-toggle preferences.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SmartToggleConfig {
-    pub enabled: bool,
-    pub trusted_ssids: Vec<String>,
-    pub probe_openclash: bool,
-    pub openclash_port: u16,
-    pub auto_disable_on_lan: bool,
-    pub auto_enable_outside_lan: bool,
-}
-
-/// Live smart auto-toggle detection and pause state.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SmartToggleRuntimeState {
-    pub environment: SmartNetworkEnv,
-    #[serde(default)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub current_ssid: Option<String>,
-    pub auto_paused: bool,
-    #[serde(default)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-/// Combined advanced proxy settings, per-app split-tunneling, and smart auto-toggle snapshot.
+/// Combined advanced proxy settings and per-app split-tunneling snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxySettingsResponse {
     pub advanced: ProxyAdvancedConfig,
-    pub smart_toggle: SmartToggleConfig,
-    pub smart_state: SmartToggleRuntimeState,
     #[serde(default)]
     pub app_routing: AppRoutingConfig,
 }
@@ -175,28 +137,4 @@ pub struct UpdateAdvancedConfigParams {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quic_mode: Option<QuicMode>,
-}
-
-/// Partial or full update payload for SmartToggleConfig.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateSmartToggleParams {
-    #[serde(default)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enabled: Option<bool>,
-    #[serde(default)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub trusted_ssids: Option<Vec<String>>,
-    #[serde(default)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub probe_openclash: Option<bool>,
-    #[serde(default)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub openclash_port: Option<u16>,
-    #[serde(default)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub auto_disable_on_lan: Option<bool>,
-    #[serde(default)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub auto_enable_outside_lan: Option<bool>,
 }

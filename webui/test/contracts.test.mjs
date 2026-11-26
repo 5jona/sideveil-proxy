@@ -43,7 +43,7 @@ test('all golden fixtures under contracts/fixtures pass JSON Schema validation',
   }
 });
 
-test('mockProxyBridge live outputs conform to generated JSON Schema for all 26 RPC methods', () => {
+test('mockProxyBridge live outputs conform to generated JSON Schema for all 30 RPC methods', () => {
   const { invoke } = createMockProxyHandlers();
 
   assertMatchesDef(
@@ -55,11 +55,6 @@ test('mockProxyBridge live outputs conform to generated JSON Schema for all 26 R
     'ProxyStatusResponse',
     invoke(PROXY_METHODS.PROXY_SET_MODE, { mode: 'global' }),
     'proxy.setMode',
-  );
-  assertMatchesDef(
-    'ProxyStatusResponse',
-    invoke(PROXY_METHODS.PROXY_SET_ROUTING_MODE, { routingMode: 'local' }),
-    'proxy.setRoutingMode',
   );
   assertMatchesDef(
     'ProxyStatusResponse',
@@ -119,6 +114,44 @@ test('mockProxyBridge live outputs conform to generated JSON Schema for all 26 R
     'nodes.testGroupDelay',
   );
   assertMatchesDef(
+    'ConnectivityTestResponse',
+    invoke(PROXY_METHODS.PROXY_TEST_CONNECTIVITY),
+    'proxy.testConnectivity',
+  );
+  assertMatchesDef(
+    'EgressIpResponse',
+    invoke(PROXY_METHODS.PROXY_CHECK_EGRESS_IP),
+    'proxy.checkEgressIp',
+  );
+  assertMatchesDef(
+    'CoreUpdateInfo',
+    invoke(PROXY_METHODS.CORE_CHECK_UPDATE, { channel: 'stable', useProxy: true }),
+    'core.checkUpdate',
+  );
+  assertMatchesDef(
+    'CoreUpdateStatusResponse',
+    invoke(PROXY_METHODS.CORE_START_UPDATE, { channel: 'stable', useProxy: true }),
+    'core.startUpdate',
+  );
+  // Step through mock progress to completion so rollback & restoreBundled are valid.
+  for (let i = 0; i < 4; i += 1) {
+    assertMatchesDef(
+      'CoreUpdateStatusResponse',
+      invoke(PROXY_METHODS.CORE_GET_UPDATE_STATUS),
+      `core.getUpdateStatus#${i + 1}`,
+    );
+  }
+  assertMatchesDef(
+    'CoreUpdateStatusResponse',
+    invoke(PROXY_METHODS.CORE_ROLLBACK),
+    'core.rollback',
+  );
+  assertMatchesDef(
+    'CoreUpdateStatusResponse',
+    invoke(PROXY_METHODS.CORE_RESTORE_BUNDLED),
+    'core.restoreBundled',
+  );
+  assertMatchesDef(
     'ProxyStatusResponse',
     invoke(PROXY_METHODS.PROXY_SET_ENABLED, { enabled: false }),
     'proxy.setEnabled(false)',
@@ -144,21 +177,6 @@ test('mockProxyBridge live outputs conform to generated JSON Schema for all 26 R
       mixedPort: 7895,
     }),
     'proxy.updateAdvancedConfig',
-  );
-  assertMatchesDef(
-    'ProxySettingsResponse',
-    invoke(PROXY_METHODS.PROXY_UPDATE_SMART_TOGGLE, {
-      enabled: true,
-      trustedSsids: ['HomeWifi-5G', 'Cafe-Guest'],
-      probeOpenclash: true,
-      openclashPort: 9090,
-    }),
-    'proxy.updateSmartToggle',
-  );
-  assertMatchesDef(
-    'ProxySettingsResponse',
-    invoke(PROXY_METHODS.PROXY_EVALUATE_SMART_TOGGLE),
-    'proxy.evaluateSmartToggle',
   );
   assertMatchesDef(
     'ProxySettingsResponse',

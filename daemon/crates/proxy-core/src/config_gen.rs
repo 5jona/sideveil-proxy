@@ -19,7 +19,7 @@ use self::dns::{
 };
 use crate::subscription::{SubscriptionError, parse_clash_yaml_mapping};
 use crate::types::{
-    AppRoutingConfig, AppRoutingMode, DnsEnhancedMode, ProxyAdvancedConfig, ProxyMode, RoutingMode,
+    AppRoutingConfig, AppRoutingMode, DnsEnhancedMode, ProxyAdvancedConfig, ProxyMode,
 };
 
 /// Conflicting listener and external UI keys stripped from subscription root mappings.
@@ -66,17 +66,20 @@ pub struct RuntimeConfigOptions {
     pub controller_secret: String,
     /// Active ClashMeta traffic routing mode (`rule`, `global`, or `direct`).
     pub proxy_mode: ProxyMode,
-    /// Android traffic capture mode (`tun` or `local`).
-    pub routing_mode: RoutingMode,
     /// Name of the Android TUN network interface (e.g. `sideveil-tun0`).
     pub tun_device: String,
     /// Linux fwmark applied to Mihomo outbound sockets to bypass TUN policy routing.
     pub routing_mark: u32,
 }
 
-/// Returns `true` when per-application split-tunneling (`Bypass` or `Allowlist`) has active packages.
+/// Returns `true` when per-application split-tunneling (`Bypass` with packages, or `Allowlist`)
+/// is active and non-proxied UIDs must receive real DNS answers instead of Fake-IPs.
 pub fn is_split_tunnel_active(app_routing: &AppRoutingConfig) -> bool {
-    app_routing.mode != AppRoutingMode::Off && !app_routing.packages.is_empty()
+    match app_routing.mode {
+        AppRoutingMode::Off => false,
+        AppRoutingMode::Bypass => !app_routing.packages.is_empty(),
+        AppRoutingMode::Allowlist => true,
+    }
 }
 
 /// Computes the effective DNS enhanced mode, automatically switching to `redir-host` when
@@ -247,14 +250,10 @@ pub fn synthesize_mihomo_config_with_options(
 
     apply_profile_block(&mut root);
 
-    if opts.routing_mode == RoutingMode::Tun {
-        root.insert(
-            ykey("routing-mark"),
-            Value::Number(opts.routing_mark.into()),
-        );
-    } else {
-        root.remove(ykey("routing-mark"));
-    }
+    root.insert(
+        ykey("routing-mark"),
+        Value::Number(opts.routing_mark.into()),
+    );
 
     root.insert(ykey("tun"), build_tun_block(opts, synthesis));
     apply_dns_block(&mut root, synthesis);

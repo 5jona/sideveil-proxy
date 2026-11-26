@@ -1,6 +1,7 @@
 //! Central controller orchestrating subscription state, Mihomo supervision,
-//! TUN routing with fail-safe rollback, scheduled refresh, and JSON-RPC 2.0 dispatch.
+//! TUN routing with fail-safe rollback, core updates, connectivity probes, and JSON-RPC 2.0 dispatch.
 
+mod core_update;
 mod error;
 mod lifecycle;
 mod nodes;
@@ -8,7 +9,6 @@ mod settings;
 #[cfg(test)]
 mod settings_tests;
 mod slot;
-mod smart;
 mod subscriptions;
 mod telemetry;
 #[cfg(test)]
@@ -17,7 +17,7 @@ mod tests;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, AtomicU64};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use proxy_core::PLUGIN_ID;
@@ -25,40 +25,49 @@ use proxy_core::rpc::{NodesListResponse, events, methods};
 use proxy_core::state::{
     PersistedState, load_state, remove_subscription_yaml, save_state, save_subscription_yaml,
 };
-use proxy_core::types::{ProxyGroupView, ProxyStatusResponse, SmartNetworkEnv};
+use proxy_core::types::{ProxyGroupView, ProxyStatusResponse};
 use serde_json::{Value, json};
 use sideveil_plugin_sdk::{CancellationToken, PluginRpcError};
 use sideveil_protocol::rpc::HostEventEnvelope;
+use sideveil_protocol::sensor::NetworkContextSnapshot;
 use tokio::sync::{Mutex, broadcast};
 
 use self::error::{ControllerError, ControllerResult};
-use self::slot::RuntimeSlot;
-use crate::smart_toggle::detect_network_environment;
+use self::slot::{NetworkSwitchKey, RuntimeSlot};
+use crate::updater::verify::probe_binary_version;
+use crate::updater::{CoreBinaryPaths, CoreUpdateState};
 
 /// Primary SideVeil Proxy state machine and JSON-RPC 2.0 request handler.
 #[derive(Debug)]
 pub struct ProxyController {
     data_dir: PathBuf,
-    mihomo_bin: PathBuf,
+    core_paths: CoreBinaryPaths,
     lifecycle_lock: Mutex<()>,
     inner: Mutex<RuntimeSlot>,
+    update_state: Mutex<CoreUpdateState>,
+    update_downloaded_bytes: Arc<AtomicU64>,
+    update_total_bytes: Arc<AtomicU64>,
     events_tx: broadcast::Sender<HostEventEnvelope>,
     seq: AtomicU32,
 }
 
 impl ProxyController {
     /// Initializes the controller by loading persisted state from `data_dir` (or falling back to defaults).
-    pub fn new(data_dir: PathBuf, mihomo_bin: PathBuf) -> Self {
+    pub fn new(data_dir: PathBuf, bundled_mihomo_bin: PathBuf) -> Self {
         let state = load_state(&data_dir).unwrap_or_else(|err| {
             eprintln!("[{PLUGIN_ID}] failed to load persisted state, using defaults: {err}");
             PersistedState::default()
         });
+        let core_paths = CoreBinaryPaths::new(&data_dir, bundled_mihomo_bin);
         let (events_tx, _) = broadcast::channel(64);
         Self {
             data_dir,
-            mihomo_bin,
+            core_paths,
             lifecycle_lock: Mutex::new(()),
             inner: Mutex::new(RuntimeSlot::new(state)),
+            update_state: Mutex::new(CoreUpdateState::default()),
+            update_downloaded_bytes: Arc::new(AtomicU64::new(0)),
+            update_total_bytes: Arc::new(AtomicU64::new(0)),
             events_tx,
             seq: AtomicU32::new(1),
         }
@@ -70,43 +79,52 @@ impl ProxyController {
     }
 
     /// Restores the proxy core at daemon boot if `enabled` and an active subscription are persisted.
-    /// When smart-toggle is enabled, probes the gateway first to avoid grabbing traffic on an
-    /// OpenClash side-router LAN.
     pub async fn startup_restore(self: &Arc<Self>) {
         let life = self.lifecycle_lock.lock().await;
-        let (should_start, smart_cfg) = {
+        let should_start = {
             let g = self.inner.lock().await;
-            (
-                g.state.enabled && g.state.active_subscription_id.is_some(),
-                g.state.smart_toggle.clone(),
-            )
+            g.state.enabled && g.state.active_subscription_id.is_some()
         };
         if !should_start {
+            drop(life);
+            let _ = self.get_status().await;
             return;
         }
-        if smart_cfg.enabled && smart_cfg.auto_disable_on_lan {
-            let detected = detect_network_environment(&smart_cfg, None, None).await;
-            if matches!(
-                detected.environment,
-                SmartNetworkEnv::Openclash | SmartNetworkEnv::TrustedWifi
-            ) {
-                let core_available = self.is_core_available().await;
-                let status = {
-                    let mut g = self.inner.lock().await;
-                    g.smart_state.environment = detected.environment;
-                    g.smart_state.current_ssid = detected.current_ssid;
-                    g.smart_state.reason = Some(detected.reason);
-                    g.smart_state.auto_paused = true;
-                    g.fallback_active = false;
-                    g.snapshot_status(core_available)
-                };
-                drop(life);
-                self.emit_status(&status);
-                return;
-            }
-        }
         if let Err(err) = self.start_core_locked(&life).await {
-            self.inner.lock().await.last_error = Some(err.to_string());
+            let msg = err.to_string();
+            let rb = self
+                .mutate_state(|g| {
+                    g.state.enabled = false;
+                    g.last_error = Some(msg);
+                })
+                .await;
+            self.persist_state_logged(rb, "startup_restore failure")
+                .await;
+            let status = self.get_status().await;
+            drop(life);
+            self.emit_status(&status);
+        }
+    }
+
+    /// Flushes stale Mihomo connections when Android reports a substantive physical network switch.
+    pub(crate) async fn on_network_context_changed(
+        self: &Arc<Self>,
+        snapshot: NetworkContextSnapshot,
+    ) {
+        let Some(next_key) = NetworkSwitchKey::from_snapshot(&snapshot) else {
+            return;
+        };
+        let flush_api = {
+            let mut g = self.inner.lock().await;
+            let switched = g
+                .last_network_key
+                .as_ref()
+                .is_some_and(|prev| next_key.switched_from(prev));
+            g.last_network_key = Some(next_key);
+            if switched { g.api.clone() } else { None }
+        };
+        if let Some(client) = flush_api {
+            let _ = client.close_all_connections().await;
         }
     }
 
@@ -140,20 +158,24 @@ impl ProxyController {
             methods::PROXY_GET_STATUS => Ok(to_value(&self.get_status().await)),
             methods::PROXY_SET_ENABLED => self.rpc_set_enabled(p).await,
             methods::PROXY_SET_MODE => self.rpc_set_mode(p).await,
-            methods::PROXY_SET_ROUTING_MODE => self.rpc_set_routing_mode(p).await,
             methods::PROXY_SET_AUTO_UPDATE => self.rpc_set_auto_update(p).await,
             methods::PROXY_ROLLBACK_NETWORK => Ok(self.rpc_rollback_network().await),
             methods::PROXY_GET_SETTINGS => Ok(self.rpc_get_settings().await),
             methods::PROXY_UPDATE_ADVANCED_CONFIG => self.rpc_update_advanced_config(p).await,
-            methods::PROXY_UPDATE_SMART_TOGGLE => self.rpc_update_smart_toggle(p).await,
-            methods::PROXY_EVALUATE_SMART_TOGGLE => Ok(self.rpc_evaluate_smart_toggle().await),
             methods::PROXY_SET_APP_ROUTING => self.rpc_set_app_routing(p).await,
             methods::PROXY_TOGGLE_APP_PACKAGE => self.rpc_toggle_app_package(p).await,
             methods::PROXY_CLOSE_CONNECTIONS => self.rpc_close_connections().await,
             methods::PROXY_GET_TRAFFIC => self.rpc_get_traffic().await,
             methods::PROXY_LIST_CONNECTIONS => self.rpc_list_connections(p).await,
             methods::PROXY_RUN_DIAGNOSTICS => Ok(self.rpc_run_diagnostics().await),
+            methods::PROXY_TEST_CONNECTIVITY => Ok(self.rpc_test_connectivity().await),
+            methods::PROXY_CHECK_EGRESS_IP => Ok(self.rpc_check_egress_ip().await),
             methods::PROXY_UPDATE_SUBSCRIPTION => self.rpc_update_subscription(p).await,
+            methods::CORE_CHECK_UPDATE => self.rpc_core_check_update(p).await,
+            methods::CORE_START_UPDATE => self.rpc_core_start_update(p).await,
+            methods::CORE_GET_UPDATE_STATUS => Ok(self.rpc_core_get_update_status().await),
+            methods::CORE_ROLLBACK => self.rpc_core_rollback().await,
+            methods::CORE_RESTORE_BUNDLED => self.rpc_core_restore_bundled().await,
             methods::SUBSCRIPTION_LIST => Ok(self.rpc_list_subscriptions().await),
             methods::SUBSCRIPTION_IMPORT => self.rpc_import_subscription(p).await,
             methods::SUBSCRIPTION_REFRESH => self.rpc_refresh_subscription(p).await,
@@ -180,7 +202,7 @@ impl ProxyController {
     }
 
     async fn is_core_available(&self) -> bool {
-        let bin = self.mihomo_bin.clone();
+        let bin = self.core_paths.active_bin();
         tokio::task::spawn_blocking(move || bin.is_file())
             .await
             .unwrap_or(false)
@@ -225,6 +247,16 @@ impl ProxyController {
 
     async fn get_status(&self) -> ProxyStatusResponse {
         let core_available = self.is_core_available().await;
+        let needs_probe = core_available && self.inner.lock().await.core_version.is_none();
+        if needs_probe {
+            let active_bin = self.core_paths.active_bin();
+            if let Some(ver) = probe_binary_version(&active_bin).await {
+                let mut g = self.inner.lock().await;
+                if g.core_version.is_none() {
+                    g.core_version = Some(ver);
+                }
+            }
+        }
         self.inner.lock().await.snapshot_status(core_available)
     }
 

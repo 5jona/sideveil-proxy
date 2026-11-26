@@ -1,12 +1,12 @@
 /**
- * Browser preview mock JSON-RPC 2.0 handler implementing all 26 SideVeil Proxy methods.
+ * Browser preview mock JSON-RPC 2.0 handler implementing all 30 SideVeil Proxy methods.
  */
 
-import type { MockRpcHandler } from '@gojona/bridge';
+import type { MockExecHandler, MockRpcHandler } from '@gojona/bridge';
 import { applyToggleAppPackage, sanitizePackageList } from './appRoutingHelpers.ts';
+import { createMockCoreUpdateController } from './mockCoreUpdate.ts';
 import {
   applyMockAdvancedConfig,
-  applyMockSmartToggle,
   cloneGroups,
   cloneSettings,
   cloneStatus,
@@ -19,7 +19,6 @@ import {
 import {
   buildMockSubscriptionList,
   deleteMockSubscription,
-  evaluateMockSmartToggle,
   importMockSubscription,
   type MockSubStore,
   refreshMockSubscription,
@@ -27,7 +26,9 @@ import {
   updateMockSubscription,
 } from './mockProxySubscriptions.ts';
 import {
+  buildMockConnectivityTest,
   buildMockDiagnostics,
+  buildMockEgressIp,
   buildMockTraffic,
   createInitialMockConnections,
   filterMockConnections,
@@ -43,6 +44,7 @@ type ProxyRpcHandlers = {
 export interface MockProxyHandlers {
   onMockRpc: MockRpcHandler;
   onMockPluginInvoke: (method: string, params?: unknown) => unknown;
+  onMockExec: MockExecHandler;
   invoke: (method: string, params?: unknown) => unknown;
 }
 
@@ -59,6 +61,7 @@ export function createMockProxyHandlers(): MockProxyHandlers {
   let subscriptions = createInitialMockSubscriptions(now);
   const groups = createInitialMockGroups();
   let connections = createInitialMockConnections();
+  const coreUpdater = createMockCoreUpdateController(status);
 
   const subStore: MockSubStore = {
     nextSeq: () => subSeq++,
@@ -90,9 +93,7 @@ export function createMockProxyHandlers(): MockProxyHandlers {
           throw new Error('请先导入并启用订阅后再启动代理');
         }
         status.running = p.enabled;
-        settings.smartState.autoPaused = false;
         if (p.enabled) {
-          status.fallbackActive = false;
           delete status.lastError;
           if (connections.length === 0) connections = createInitialMockConnections();
         }
@@ -107,14 +108,6 @@ export function createMockProxyHandlers(): MockProxyHandlers {
       return cloneStatus(status);
     },
 
-    [PROXY_METHODS.PROXY_SET_ROUTING_MODE]: (p) => {
-      if (p?.routingMode === 'tun' || p?.routingMode === 'local') {
-        status.routingMode = p.routingMode;
-        if (p.routingMode === 'local') status.fallbackActive = false;
-      }
-      return cloneStatus(status);
-    },
-
     [PROXY_METHODS.PROXY_SET_AUTO_UPDATE]: (p) => {
       if (typeof p?.hours === 'number' && Number.isFinite(p.hours) && p.hours >= 0) {
         status.autoUpdateHours = Math.round(p.hours);
@@ -124,8 +117,6 @@ export function createMockProxyHandlers(): MockProxyHandlers {
 
     [PROXY_METHODS.PROXY_ROLLBACK_NETWORK]: () => {
       status.running = false;
-      status.fallbackActive = false;
-      settings.smartState.autoPaused = false;
       delete status.lastError;
       return cloneStatus(status);
     },
@@ -138,26 +129,19 @@ export function createMockProxyHandlers(): MockProxyHandlers {
       return cloneSettings(settings);
     },
 
-    [PROXY_METHODS.PROXY_UPDATE_SMART_TOGGLE]: (p) => {
-      applyMockSmartToggle(settings, p);
-      return cloneSettings(settings);
-    },
-
-    [PROXY_METHODS.PROXY_EVALUATE_SMART_TOGGLE]: () => evaluateMockSmartToggle(settings, status),
-
     [PROXY_METHODS.PROXY_SET_APP_ROUTING]: (p) => {
-      if (p?.mode && APP_ROUTING_MODE_VALUES.includes(p.mode)) {
-        settings.appRouting.mode = p.mode;
-      }
-      if (Array.isArray(p?.packages)) {
-        settings.appRouting.packages = sanitizePackageList(p.packages);
+      if (p && APP_ROUTING_MODE_VALUES.includes(p.mode)) {
+        settings.appRouting = {
+          mode: p.mode,
+          packages: Array.isArray(p.packages) ? sanitizePackageList(p.packages) : [],
+        };
       }
       return cloneSettings(settings);
     },
 
     [PROXY_METHODS.PROXY_TOGGLE_APP_PACKAGE]: (p) => {
       const pkg = typeof p?.packageName === 'string' ? p.packageName.trim() : '';
-      if (!pkg || /\s/.test(pkg)) {
+      if (!pkg || /\s/.test(pkg) || !pkg.includes('.')) {
         throw new Error('valid Android packageName is required');
       }
       settings.appRouting = applyToggleAppPackage(settings.appRouting, pkg, p?.routed);
@@ -178,12 +162,17 @@ export function createMockProxyHandlers(): MockProxyHandlers {
       filterMockConnections(connections, status.running, p),
 
     [PROXY_METHODS.PROXY_RUN_DIAGNOSTICS]: () =>
-      buildMockDiagnostics(
-        status.running,
-        status.routingMode,
-        settings.advanced.ipv6,
-        status.mixedPort,
-      ),
+      buildMockDiagnostics(status.running, settings.advanced.ipv6, status.mixedPort),
+
+    [PROXY_METHODS.PROXY_TEST_CONNECTIVITY]: () => buildMockConnectivityTest(status.running),
+
+    [PROXY_METHODS.PROXY_CHECK_EGRESS_IP]: () => buildMockEgressIp(status.running),
+
+    [PROXY_METHODS.CORE_CHECK_UPDATE]: (p) => coreUpdater.checkUpdate(p),
+    [PROXY_METHODS.CORE_START_UPDATE]: (p) => coreUpdater.startUpdate(p),
+    [PROXY_METHODS.CORE_GET_UPDATE_STATUS]: () => coreUpdater.getUpdateStatus(),
+    [PROXY_METHODS.CORE_ROLLBACK]: () => coreUpdater.rollback(),
+    [PROXY_METHODS.CORE_RESTORE_BUNDLED]: () => coreUpdater.restoreBundled(),
 
     [PROXY_METHODS.PROXY_UPDATE_SUBSCRIPTION]: (p) => updateMockSubscription(subStore, p),
     [PROXY_METHODS.SUBSCRIPTION_LIST]: () => buildMockSubscriptionList(subStore),
@@ -277,5 +266,12 @@ export function createMockProxyHandlers(): MockProxyHandlers {
     return onMockPluginInvoke(method, params);
   };
 
-  return { onMockRpc, onMockPluginInvoke, invoke: onMockPluginInvoke };
+  const onMockExec: MockExecHandler = (cmd) => {
+    if (cmd.includes('service.sh')) {
+      return { errno: 0, stdout: 'service started (mock)', stderr: '' };
+    }
+    return { errno: 0, stdout: '', stderr: '' };
+  };
+
+  return { onMockRpc, onMockPluginInvoke, onMockExec, invoke: onMockPluginInvoke };
 }

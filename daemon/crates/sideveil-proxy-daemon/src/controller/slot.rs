@@ -4,14 +4,64 @@ use std::time::Instant;
 
 use proxy_core::rpc::{ProxySettingsResponse, SubscriptionListResponse};
 use proxy_core::state::{PersistedState, StoredSubscription};
-use proxy_core::types::{ProxyStatusResponse, SmartToggleRuntimeState};
-use sideveil_protocol::sensor::NetworkContextSnapshot;
+use proxy_core::types::ProxyStatusResponse;
+use sideveil_protocol::sensor::{NetworkContextSnapshot, NetworkTransportKind};
 
 use super::error::{ControllerError, ControllerResult};
 use crate::mihomo_api::MihomoApiClient;
 use crate::mihomo_proc::ManagedMihomo;
 use crate::routing::RoutingApplyConfig;
-use crate::smart_toggle::ActiveNetworkFingerprint;
+
+/// Minimal physical network identity used solely to flush stale connections on transport switches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct NetworkSwitchKey {
+    transport: NetworkTransportKind,
+    gateway: Option<String>,
+    ssid: Option<String>,
+}
+
+impl NetworkSwitchKey {
+    pub(super) fn from_snapshot(snap: &NetworkContextSnapshot) -> Option<Self> {
+        if snap.transport == NetworkTransportKind::None {
+            return None;
+        }
+        let gateway = snap
+            .gateway
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let ssid = snap
+            .ssid
+            .as_deref()
+            .map(str::trim)
+            .map(|s| s.trim_matches('"').trim())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("<unknown ssid>"))
+            .map(str::to_owned);
+        Some(Self {
+            transport: snap.transport,
+            gateway,
+            ssid,
+        })
+    }
+
+    pub(super) fn switched_from(&self, prev: &Self) -> bool {
+        if self.transport != prev.transport {
+            return true;
+        }
+        if let (Some(a), Some(b)) = (&prev.gateway, &self.gateway)
+            && a != b
+        {
+            return true;
+        }
+        if let (Some(a), Some(b)) = (&prev.ssid, &self.ssid)
+            && a != b
+        {
+            return true;
+        }
+        false
+    }
+}
 
 /// Mutable in-memory runtime slot guarded by [`super::ProxyController::inner`].
 #[derive(Debug)]
@@ -24,11 +74,7 @@ pub(super) struct RuntimeSlot {
     pub(super) controller_secret: Option<String>,
     pub(super) core_version: Option<String>,
     pub(super) last_error: Option<String>,
-    pub(super) fallback_active: bool,
-    pub(super) smart_state: SmartToggleRuntimeState,
-    pub(super) last_network_context: Option<NetworkContextSnapshot>,
-    pub(super) last_active_network: Option<ActiveNetworkFingerprint>,
-    pub(super) manual_override: bool,
+    pub(super) last_network_key: Option<NetworkSwitchKey>,
     pub(super) last_traffic_sample: Option<(Instant, u64, u64)>,
 }
 
@@ -43,11 +89,7 @@ impl RuntimeSlot {
             controller_secret: None,
             core_version: None,
             last_error: None,
-            fallback_active: false,
-            smart_state: SmartToggleRuntimeState::default(),
-            last_network_context: None,
-            last_active_network: None,
-            manual_override: false,
+            last_network_key: None,
             last_traffic_sample: None,
         }
     }
@@ -58,10 +100,8 @@ impl RuntimeSlot {
             core_available,
             core_version: self.core_version.clone(),
             proxy_mode: self.state.proxy_mode,
-            routing_mode: self.state.routing_mode,
             active_subscription_id: self.state.active_subscription_id.clone(),
             last_error: self.last_error.clone(),
-            fallback_active: self.fallback_active,
             mixed_port: self.state.mixed_port,
             auto_update_hours: self.state.auto_update_hours,
         }
@@ -70,8 +110,6 @@ impl RuntimeSlot {
     pub(super) fn snapshot_settings(&self) -> ProxySettingsResponse {
         ProxySettingsResponse {
             advanced: self.state.advanced.clone(),
-            smart_toggle: self.state.smart_toggle.clone(),
-            smart_state: self.smart_state.clone(),
             app_routing: self.state.app_routing.clone(),
         }
     }

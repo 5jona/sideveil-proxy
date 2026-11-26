@@ -1,6 +1,6 @@
 /**
- * Lifecycle status mutation handlers (`setEnabled`, `setMode`, `setRoutingMode`,
- * `setAutoUpdate`, `rollbackNetwork`) with ref-counted busy tracking and node-live sync.
+ * Lifecycle status mutation handlers (`setEnabled`, `setMode`, `setAutoUpdate`, `rollbackNetwork`)
+ * with ref-counted busy tracking and node-live sync.
  */
 
 import { type RefObject, useCallback, useRef, useState } from 'react';
@@ -8,11 +8,9 @@ import { formatProxyError } from './errors.ts';
 import type {
   ProxyMode,
   ProxyStatusResponse,
-  RoutingMode,
   SetAutoUpdateParams,
   SetEnabledParams,
   SetModeParams,
-  SetRoutingModeParams,
 } from './types.ts';
 
 type StatusToastSpec =
@@ -30,13 +28,12 @@ export interface StatusMutationDeps {
   refreshAll: (silent?: boolean) => Promise<void>;
   setEnabled: (params: SetEnabledParams) => Promise<ProxyStatusResponse>;
   setMode: (params: SetModeParams) => Promise<ProxyStatusResponse>;
-  setRoutingMode: (params: SetRoutingModeParams) => Promise<ProxyStatusResponse>;
   setAutoUpdate: (params: SetAutoUpdateParams) => Promise<ProxyStatusResponse>;
   rollbackNetwork: () => Promise<ProxyStatusResponse>;
 }
 
 /**
- * Coordinates lifecycle status RPCs, fallback-aware user toasts, and post-mutation node sync.
+ * Coordinates lifecycle status RPCs, user toasts, and post-mutation node sync.
  */
 export function useProxyStatusMutations({
   mountedRef,
@@ -49,7 +46,6 @@ export function useProxyStatusMutations({
   refreshAll,
   setEnabled,
   setMode,
-  setRoutingMode,
   setAutoUpdate,
   rollbackNetwork,
 }: StatusMutationDeps) {
@@ -112,14 +108,16 @@ export function useProxyStatusMutations({
   const handleToggleEnabled = useCallback(
     (enabled: boolean) => {
       if (enabled && statusRef.current.activeSubscriptionId == null) {
-        pushToast('请先导入并启用订阅后再启动代理', 'warning');
+        pushToast('请先在管理页导入并启用订阅后再开启代理', 'warning');
         return;
       }
-      const toastFn = (res: ProxyStatusResponse) =>
-        enabled && res.fallbackActive
-          ? { message: '代理已启动，TUN 异常已自动降级为本地端口', tone: 'warning' as const }
-          : { message: enabled ? '代理已启动' : '代理已停止', tone: 'success' as const };
-      runStatusMutation('click', true, () => setEnabled({ enabled }), toastFn, true);
+      runStatusMutation(
+        'click',
+        true,
+        () => setEnabled({ enabled }),
+        enabled ? '代理已开启' : '代理已关闭',
+        true,
+      );
     },
     [pushToast, runStatusMutation, setEnabled, statusRef],
   );
@@ -128,32 +126,13 @@ export function useProxyStatusMutations({
     (mode: ProxyMode) => {
       const toastFn = (res: ProxyStatusResponse) =>
         res.proxyMode === 'direct'
-          ? { message: '已切换为直连模式（全部流量将绕过代理节点）', tone: 'warning' as const }
+          ? { message: '已切换为直连模式（全部流量将直接联网）', tone: 'warning' as const }
           : res.proxyMode === 'global'
             ? { message: '已切换为全局代理模式', tone: 'info' as const }
             : { message: '已切换为规则分流模式', tone: 'info' as const };
       runStatusMutation('tick', false, () => setMode({ mode }), toastFn, true);
     },
     [runStatusMutation, setMode],
-  );
-
-  const handleChangeRoutingMode = useCallback(
-    (routingMode: RoutingMode) => {
-      const toastFn = (res: ProxyStatusResponse) =>
-        routingMode === 'tun' && res.fallbackActive
-          ? { message: 'TUN 透明接管异常，已自动回退至本地混合端口', tone: 'warning' as const }
-          : {
-              message: routingMode === 'tun' ? '已切换至 TUN 透明接管' : '已切换至纯本地代理端口',
-              tone: 'success' as const,
-            };
-      runStatusMutation('click', true, () => setRoutingMode({ routingMode }), toastFn, true);
-    },
-    [runStatusMutation, setRoutingMode],
-  );
-
-  const handleRetryTun = useCallback(
-    () => handleChangeRoutingMode('tun'),
-    [handleChangeRoutingMode],
   );
 
   const handleChangeAutoUpdate = useCallback(
@@ -163,7 +142,7 @@ export function useProxyStatusMutations({
   );
 
   const handleRollbackNetwork = useCallback(() => {
-    runStatusMutation('heavy', true, () => rollbackNetwork(), '已停止代理并恢复宿主机网络', true);
+    runStatusMutation('heavy', true, () => rollbackNetwork(), '已停止代理并恢复手机默认网络', true);
   }, [rollbackNetwork, runStatusMutation]);
 
   const handleStartProxy = useCallback(() => handleToggleEnabled(true), [handleToggleEnabled]);
@@ -172,8 +151,6 @@ export function useProxyStatusMutations({
     busy,
     handleToggleEnabled,
     handleChangeProxyMode,
-    handleChangeRoutingMode,
-    handleRetryTun,
     handleChangeAutoUpdate,
     handleRollbackNetwork,
     handleStartProxy,

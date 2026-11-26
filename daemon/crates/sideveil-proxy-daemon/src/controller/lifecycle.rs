@@ -1,4 +1,4 @@
-//! Mihomo core lifecycle, runtime config synthesis, GeoData seeding, TUN activation,
+//! Mihomo core lifecycle, runtime config synthesis, GeoData seeding, strict TUN activation,
 //! and fail-safe rollback.
 
 mod helpers;
@@ -14,14 +14,14 @@ use proxy_core::config_gen::{
 };
 use proxy_core::groups::extract_group_order;
 use proxy_core::state::{load_subscription_yaml, write_atomic};
-use proxy_core::types::{ProxyMode, RoutingMode};
+use proxy_core::types::ProxyMode;
 use tokio::sync::MutexGuard;
 
 #[cfg(test)]
 pub(super) use self::helpers::generate_ephemeral_secret;
 pub(super) use self::helpers::sync_global_selector_if_direct;
 use self::helpers::{
-    activate_tun_or_fallback, replay_selected_nodes, seed_bundled_geodata, wait_for_mihomo_ready,
+    activate_tun_strict, replay_selected_nodes, seed_bundled_geodata, wait_for_mihomo_ready,
 };
 use super::ProxyController;
 use super::error::{ControllerError, ControllerResult};
@@ -33,17 +33,19 @@ const MIHOMO_READY_TIMEOUT: Duration = Duration::from_secs(12);
 
 impl ProxyController {
     /// Spawns a fresh Mihomo process, seeds bundled GeoData, waits for External Controller
-    /// readiness, replays saved node selections, and activates TUN policy routing with canary rollback.
+    /// readiness, replays saved node selections, and activates TUN policy routing with strict
+    /// fail-safe rollback (stopping Mihomo if TUN activation or canary fails).
     pub(super) async fn start_core_locked(
         self: &Arc<Self>,
         life: &MutexGuard<'_, ()>,
     ) -> ControllerResult<()> {
+        let active_bin = self.core_paths.active_bin();
         if !self.is_core_available().await {
-            return Err(ControllerError::CoreBinaryMissing(self.mihomo_bin.clone()));
+            return Err(ControllerError::CoreBinaryMissing(active_bin));
         }
         self.stop_core_locked(life).await;
 
-        let (sub_id, proxy_mode, routing_mode, mixed_port, synthesis, routing_cfg, proc_gen) = {
+        let (sub_id, proxy_mode, mixed_port, synthesis, routing_cfg, proc_gen) = {
             let mut g = self.inner.lock().await;
             let id = g
                 .state
@@ -54,7 +56,6 @@ impl ProxyController {
             (
                 id,
                 g.state.proxy_mode,
-                g.state.routing_mode,
                 g.state.mixed_port,
                 ProxySynthesisOptions::from_settings(&g.state.advanced, &g.state.app_routing),
                 g.routing_apply_config(),
@@ -69,7 +70,6 @@ impl ProxyController {
             controller_addr: controller_addr.clone(),
             controller_secret: secret.clone(),
             proxy_mode,
-            routing_mode,
             tun_device: TUN_DEVICE.to_owned(),
             routing_mark: MIHOMO_BYPASS_MARK,
         };
@@ -80,7 +80,7 @@ impl ProxyController {
         let work_dir = self.data_dir.join("runtime");
         let ctrl_weak = Arc::downgrade(self);
         let managed = ManagedMihomo::spawn(
-            &self.mihomo_bin,
+            &active_bin,
             &work_dir,
             &runtime_cfg_path,
             Box::new(move |reason| {
@@ -111,8 +111,10 @@ impl ProxyController {
         if proxy_mode == ProxyMode::Global {
             sync_global_selector_if_direct(&api, &group_order).await;
         }
-        let (fallback_active, last_error) =
-            activate_tun_or_fallback(routing_mode, mixed_port, &routing_cfg).await;
+        if let Err(err) = activate_tun_strict(mixed_port, &routing_cfg).await {
+            managed.stop().await;
+            return Err(ControllerError::TunActivationFailed(err));
+        }
 
         let core_available = self.is_core_available().await;
         let status = {
@@ -122,8 +124,7 @@ impl ProxyController {
             g.api = Some(api);
             g.controller_secret = Some(secret);
             g.core_version = Some(core_version);
-            g.fallback_active = fallback_active;
-            g.last_error = last_error;
+            g.last_error = None;
             g.last_traffic_sample = None;
             g.snapshot_status(core_available)
         };
@@ -157,8 +158,6 @@ impl ProxyController {
             g.controller_secret = None;
             g.last_traffic_sample = None;
             g.last_error = Some(reason);
-            // `fallback_active` strictly denotes Mihomo still running locally after TUN rollback.
-            g.fallback_active = false;
             g.snapshot_status(core_available)
         };
         self.emit_status(&status);
@@ -170,7 +169,7 @@ impl ProxyController {
         &self,
         _life: &MutexGuard<'_, ()>,
     ) -> ControllerResult<()> {
-        let (sub_id, proxy_mode, routing_mode, mixed_port, synthesis, api, secret) = {
+        let (sub_id, proxy_mode, mixed_port, synthesis, api, secret) = {
             let g = self.inner.lock().await;
             let id = g
                 .state
@@ -180,7 +179,6 @@ impl ProxyController {
             (
                 id,
                 g.state.proxy_mode,
-                g.state.routing_mode,
                 g.state.mixed_port,
                 ProxySynthesisOptions::from_settings(&g.state.advanced, &g.state.app_routing),
                 g.api.clone(),
@@ -195,7 +193,6 @@ impl ProxyController {
             controller_addr: format!("127.0.0.1:{DEFAULT_CONTROLLER_PORT}"),
             controller_secret: active_secret,
             proxy_mode,
-            routing_mode,
             tun_device: TUN_DEVICE.to_owned(),
             routing_mark: MIHOMO_BYPASS_MARK,
         };
@@ -213,30 +210,42 @@ impl ProxyController {
     }
 
     /// Hot-reapplies TUN iptables/ip6tables rules without restarting Mihomo (used when
-    /// `appRouting` or `quicMode` changes while TUN mode is active).
-    pub(super) async fn reapply_tun_routing_locked(&self, _life: &MutexGuard<'_, ()>) {
-        let (running, routing_mode, mixed_port, routing_cfg) = {
+    /// `appRouting` or `quicMode` changes while running). On failure, stops Mihomo and rolls back.
+    pub(super) async fn reapply_tun_routing_locked(&self, life: &MutexGuard<'_, ()>) {
+        let (running, mixed_port, routing_cfg) = {
             let g = self.inner.lock().await;
             (
                 g.proc.is_some(),
-                g.state.routing_mode,
                 g.state.mixed_port,
                 g.routing_apply_config(),
             )
         };
-        if !running || routing_mode != RoutingMode::Tun {
+        if !running {
             return;
         }
-        let (fallback_active, last_error) =
-            activate_tun_or_fallback(routing_mode, mixed_port, &routing_cfg).await;
-        let core_available = self.is_core_available().await;
-        let status = {
-            let mut g = self.inner.lock().await;
-            g.fallback_active = fallback_active;
-            g.last_error = last_error;
-            g.snapshot_status(core_available)
-        };
-        self.emit_status(&status);
+        if let Err(err) = activate_tun_strict(mixed_port, &routing_cfg).await {
+            self.stop_core_locked(life).await;
+            let msg = ControllerError::TunActivationFailed(err).to_string();
+            let state = self
+                .mutate_state(|g| {
+                    g.state.enabled = false;
+                    g.last_error = Some(msg);
+                })
+                .await;
+            self.persist_state_logged(state, "reapply_tun_routing failure")
+                .await;
+            let status = self.get_status().await;
+            self.emit_status(&status);
+            self.emit_current_groups().await;
+        } else {
+            let status = {
+                let core_available = self.is_core_available().await;
+                let mut g = self.inner.lock().await;
+                g.last_error = None;
+                g.snapshot_status(core_available)
+            };
+            self.emit_status(&status);
+        }
     }
 
     async fn write_runtime_config(
@@ -246,14 +255,14 @@ impl ProxyController {
         synthesis: ProxySynthesisOptions,
     ) -> ControllerResult<(PathBuf, Vec<String>)> {
         let data_dir = self.data_dir.clone();
-        let mihomo_bin = self.mihomo_bin.clone();
+        let geodata_dir = self.core_paths.bundled_geodata_dir.clone();
         tokio::task::spawn_blocking(move || {
             let raw_yaml = load_subscription_yaml(&data_dir, &sub_id)?;
             let group_order = extract_group_order(&raw_yaml);
             let rendered = synthesize_mihomo_config_with_options(&raw_yaml, &opts, &synthesis)?;
             let work_dir = data_dir.join("runtime");
             std::fs::create_dir_all(&work_dir)?;
-            seed_bundled_geodata(&mihomo_bin, &work_dir);
+            seed_bundled_geodata(geodata_dir.as_deref(), &work_dir);
             let cfg_path = work_dir.join("config.yaml");
             write_atomic(&cfg_path, rendered.as_bytes())?;
             Ok((cfg_path, group_order))

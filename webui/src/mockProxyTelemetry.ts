@@ -1,15 +1,16 @@
 /**
- * Synthetic traffic, active connections, and connectivity diagnostics builders for browser preview
- * and schema contract tests.
+ * Synthetic traffic, active connections, connectivity matrix, egress IP, and diagnostics
+ * builders for browser preview and schema contract tests.
  */
 
 import type {
+  ConnectivityTestResponse,
   DiagnosticsResponse,
+  EgressIpResponse,
   ListConnectionsParams,
   ListConnectionsResponse,
   ProxyConnectionItem,
   ProxyTrafficResponse,
-  RoutingMode,
 } from './types.ts';
 
 export function createInitialMockConnections(): ProxyConnectionItem[] {
@@ -129,7 +130,6 @@ export function filterMockConnections(
 
 export function buildMockDiagnostics(
   running: boolean,
-  routingMode: RoutingMode,
   ipv6Enabled: boolean,
   mixedPort = 7890,
 ): DiagnosticsResponse {
@@ -144,12 +144,10 @@ export function buildMockDiagnostics(
       {
         id: 'routing_rule',
         status: running ? 'ok' : 'warn',
-        summary: !running
-          ? 'Proxy core is stopped'
-          : routingMode === 'tun'
-            ? 'TUN policy routing active (pref 9000 -> table 2024)'
-            : 'Local proxy mode active (no TUN rules required)',
-        detail: `tun_up=${running && routingMode === 'tun'}, v4_pref9000=${running && routingMode === 'tun'}, v6_pref9000=${running && routingMode === 'tun'}, ipv6_cfg=${ipv6Enabled}`,
+        summary: running
+          ? 'TUN policy routing active (pref 9000 -> table 2024)'
+          : 'Proxy core is stopped',
+        detail: `tun_up=${running}, v4_pref9000=${running}, v6_pref9000=${running}, ipv6_cfg=${ipv6Enabled}`,
       },
       {
         id: 'geodata',
@@ -187,5 +185,110 @@ export function buildMockDiagnostics(
           ],
         }
       : {}),
+  };
+}
+
+export function buildMockConnectivityTest(running: boolean): ConnectivityTestResponse {
+  return {
+    checkedAtMs: Date.now(),
+    proxyRunning: running,
+    sites: [
+      {
+        id: 'baidu',
+        name: 'Baidu',
+        category: 'domestic',
+        status: 'ok',
+        latencyMs: 26,
+        httpStatus: 200,
+      },
+      {
+        id: 'google',
+        name: 'Google',
+        category: 'global',
+        status: running ? 'ok' : 'failed',
+        ...(running
+          ? { latencyMs: 124, httpStatus: 204 }
+          : { detail: 'Proxy core is not running' }),
+      },
+      {
+        id: 'github',
+        name: 'GitHub',
+        category: 'global',
+        status: running ? 'ok' : 'failed',
+        ...(running ? { latencyMs: 158, httpStatus: 200 } : { detail: 'Connection timed out' }),
+      },
+      {
+        id: 'youtube',
+        name: 'YouTube',
+        category: 'streaming',
+        status: running ? 'ok' : 'failed',
+        ...(running ? { latencyMs: 141, httpStatus: 204 } : { detail: 'Connection timed out' }),
+      },
+      {
+        id: 'openai',
+        name: 'ChatGPT',
+        category: 'ai',
+        status: running ? 'ok' : 'failed',
+        ...(running
+          ? { latencyMs: 176, httpStatus: 200 }
+          : { detail: 'Proxy core is not running' }),
+      },
+      {
+        id: 'claude',
+        name: 'Claude',
+        category: 'ai',
+        status: running ? 'restricted' : 'failed',
+        ...(running
+          ? { latencyMs: 189, httpStatus: 403, detail: 'Region or ASN restricted' }
+          : { detail: 'Proxy core is not running' }),
+      },
+      {
+        id: 'netflix',
+        name: 'Netflix',
+        category: 'streaming',
+        status: running ? 'ok' : 'failed',
+        ...(running ? { latencyMs: 162, httpStatus: 200 } : { detail: 'Connection timed out' }),
+      },
+      {
+        id: 'fcm',
+        name: 'FCM',
+        category: 'push',
+        status: running ? 'ok' : 'failed',
+        ...(running ? { latencyMs: 118 } : { detail: 'Proxy core is not running' }),
+      },
+    ],
+  };
+}
+
+export function buildMockEgressIp(running: boolean): EgressIpResponse {
+  return {
+    checkedAtMs: Date.now(),
+    proxy: running
+      ? {
+          ok: true,
+          ip: '198.51.100.1',
+          country: 'JP',
+          region: 'Tokyo',
+          city: 'Tokyo',
+          isp: 'Example Transit JP',
+          asn: 'AS64512',
+          latencyMs: 116,
+          source: 'ipinfo.example.invalid',
+        }
+      : {
+          ok: false,
+          error: 'Proxy core is not running',
+        },
+    direct: {
+      ok: true,
+      ip: '203.0.113.1',
+      country: 'CN',
+      region: 'Shanghai',
+      city: 'Shanghai',
+      isp: 'Example ISP CN',
+      asn: 'AS64513',
+      latencyMs: 38,
+      source: 'ipip.example.invalid',
+    },
   };
 }

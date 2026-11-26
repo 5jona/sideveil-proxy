@@ -5,8 +5,6 @@
     "running": true,
     "coreAvailable": true,
     "proxyMode": "rule",
-    "routingMode": "tun",
-    "fallbackActive": false,
     "mixedPort": 70000,
     "autoUpdateHours": 24
   }

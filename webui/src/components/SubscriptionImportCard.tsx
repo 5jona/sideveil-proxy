@@ -126,6 +126,7 @@ export function SubscriptionImportCard({
         <Button
           size="sm"
           variant={panelOpen ? 'secondary' : 'pill'}
+          className="shrink-0 whitespace-nowrap"
           aria-expanded={panelOpen}
           aria-label={panelOpen ? '收起导入订阅面板' : '展开新增订阅面板'}
           onClick={() => setPanelOpen((prev) => !prev)}
