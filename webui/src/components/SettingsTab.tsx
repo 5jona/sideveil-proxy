@@ -64,7 +64,7 @@ export function SettingsTab({
   onRollbackNetwork,
 }: SettingsTabProps) {
   return (
-    <div className="flex flex-col gap-3">
+    <div className="pochita-adaptive-grid">
       <CoreUpdateCard
         status={status}
         updateStatus={coreUpdateStatus}

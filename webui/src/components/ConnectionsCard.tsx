@@ -5,10 +5,11 @@
 
 import { Badge, Button, Card, cn, EmptyState, Input } from '@gojona/ui';
 import { ArrowDown, ArrowUp, Cable, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { memo } from 'react';
 import { formatBytes } from '../formatters.ts';
 import type { ListConnectionsResponse, ProxyConnectionItem } from '../types.ts';
 
-function ConnectionRow({ item }: { item: ProxyConnectionItem }) {
+const ConnectionRow = memo(function ConnectionRow({ item }: { item: ProxyConnectionItem }) {
   const networkLabel = item.network.trim().toUpperCase() || 'TCP';
   const chainText = item.chains.length > 0 ? [...item.chains].reverse().join(' → ') : 'DIRECT';
 
@@ -34,7 +35,7 @@ function ConnectionRow({ item }: { item: ProxyConnectionItem }) {
       </div>
     </li>
   );
-}
+});
 
 /** Props for {@link ConnectionsCard}. */
 export interface ConnectionsCardProps {
@@ -51,7 +52,7 @@ export interface ConnectionsCardProps {
 /**
  * Renders the live active connections card polled while the Activity tab is visible.
  */
-export function ConnectionsCard({
+export const ConnectionsCard = memo(function ConnectionsCard({
   running,
   connections,
   loading,
@@ -165,7 +166,7 @@ export function ConnectionsCard({
           }
         />
       ) : (
-        <ul className="flex flex-col gap-1.5" aria-label="活跃连接列表">
+        <ul className="grid grid-cols-1 gap-1.5 md:grid-cols-2" aria-label="活跃连接列表">
           {items.map((item) => (
             <ConnectionRow key={item.id} item={item} />
           ))}
@@ -173,4 +174,4 @@ export function ConnectionsCard({
       )}
     </Card>
   );
-}
+});

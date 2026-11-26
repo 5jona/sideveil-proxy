@@ -142,6 +142,7 @@ export function useProxyController({
 
   const telemetry = useProxyTelemetry({
     ...common,
+    runtimeEnv: daemon.runtimeEnv,
     running: status.running,
     backendOnline,
     activeTab,

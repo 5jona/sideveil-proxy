@@ -147,7 +147,7 @@ pub(super) fn build_group_views(
 
 /// Converts raw Mihomo `/connections` payload into a filtered, sorted, and capped response.
 pub fn summarize_connections(
-    raw: RawConnectionsResp,
+    raw: &RawConnectionsResp,
     search: Option<&str>,
     limit: usize,
 ) -> ListConnectionsResponse {
@@ -155,36 +155,36 @@ pub fn summarize_connections(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_ascii_lowercase);
-    let entries = raw.connections.unwrap_or_default();
+    let entries = raw.connections.as_deref().unwrap_or(&[]);
     let total_count = u32::try_from(entries.len()).unwrap_or(u32::MAX);
 
     let mut items: Vec<ProxyConnectionItem> = entries
-        .into_iter()
+        .iter()
         .map(|conn| {
             let target = if conn.metadata.host.is_empty() {
-                conn.metadata.destination_ip
+                conn.metadata.destination_ip.as_str()
             } else {
-                conn.metadata.host
+                conn.metadata.host.as_str()
             };
             let host = if conn.metadata.destination_port.is_empty() || target.is_empty() {
-                target
+                target.to_owned()
             } else {
                 format!("{target}:{}", conn.metadata.destination_port)
             };
             let rule = if conn.rule_payload.is_empty() {
-                conn.rule
+                conn.rule.clone()
             } else {
                 format!("{}({})", conn.rule, conn.rule_payload)
             };
             ProxyConnectionItem {
-                id: conn.id,
+                id: conn.id.clone(),
                 host,
-                network: conn.metadata.network,
+                network: conn.metadata.network.clone(),
                 rule,
-                chains: conn.chains,
+                chains: conn.chains.clone(),
                 upload: conn.upload,
                 download: conn.download,
-                start: conn.start,
+                start: conn.start.clone(),
             }
         })
         .filter(|item| {

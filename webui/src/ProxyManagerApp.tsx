@@ -1,21 +1,26 @@
 /**
- * Full-featured KernelSU Manager WebUI (`out/stage/webroot/`) providing 4-tab mobile navigation
+ * Full-featured KernelSU Manager WebUI (`out/stage/webroot/`) providing 4-tab swipeable navigation
  * across Nodes, Connection Test Center, Subscriptions, and Mihomo Core & Network Settings.
  */
 
 import { SideVeilPluginProvider, usePluginBackendState } from '@gojona/sideveil-sdk';
-import { AppShell, Badge, Button, StatusBanner, ThemeProvider, ToastProvider } from '@gojona/ui';
+import {
+  AppShell,
+  Badge,
+  Button,
+  StatusBanner,
+  Tabs,
+  ThemeProvider,
+  ToastProvider,
+} from '@gojona/ui';
 import { Globe, Play, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useMemo } from 'react';
-import { ActivityTab } from './components/ActivityTab.tsx';
-import { ManagerBottomNav } from './components/ManagerBottomNav.tsx';
-import { NodesTab } from './components/NodesTab.tsx';
-import { SettingsTab } from './components/SettingsTab.tsx';
-import { StatusBarCard } from './components/StatusBarCard.tsx';
-import { SubscriptionsTab } from './components/SubscriptionsTab.tsx';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { MANAGER_TAB_ORDER, ManagerBottomNav } from './components/ManagerBottomNav.tsx';
+import { ProxyManagerTabs } from './components/ProxyManagerTabs.tsx';
 import type { DiagnosticQuickAction, DiagnosticsContext } from './diagnosticsHelpers.ts';
 import { createProxyBridgeOptions } from './ksuBridge.ts';
 import { PROXY_PLUGIN_MANIFEST } from './manifest.ts';
+import type { ProxyTabId } from './types.ts';
 import { useProxyController } from './useProxyController.ts';
 
 function ProxyManagerWorkbench() {
@@ -25,6 +30,19 @@ function ProxyManagerWorkbench() {
     isNativeHost: false,
     backendState,
   });
+
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<ProxyTabId>>(
+    () => new Set<ProxyTabId>(['nodes']),
+  );
+
+  useEffect(() => {
+    setVisitedTabs((prev) => {
+      if (prev.has(ctrl.activeTab)) return prev;
+      const next = new Set(prev);
+      next.add(ctrl.activeTab);
+      return next;
+    });
+  }, [ctrl.activeTab]);
 
   const isPreview = ctrl.runtimeEnv === 'mock' || ctrl.runtimeEnv === 'browser';
   const showOfflineBanner = !isPreview && !ctrl.daemonOnline;
@@ -48,6 +66,10 @@ function ProxyManagerWorkbench() {
     ],
   );
 
+  const handleGoToSubscriptions = useCallback(() => {
+    ctrl.handleChangeTab('subscriptions');
+  }, [ctrl.handleChangeTab]);
+
   const handleDiagnosticAction = useCallback(
     (action: DiagnosticQuickAction) => {
       if (action === 'start_proxy') {
@@ -62,7 +84,12 @@ function ProxyManagerWorkbench() {
         ctrl.handleRollbackNetwork();
       }
     },
-    [ctrl],
+    [
+      ctrl.handleChangeProxyMode,
+      ctrl.handleChangeTab,
+      ctrl.handleRollbackNetwork,
+      ctrl.handleStartProxy,
+    ],
   );
 
   useEffect(() => {
@@ -75,14 +102,20 @@ function ProxyManagerWorkbench() {
   }, [ctrl.activeTab]);
 
   return (
-    <div className="min-h-dvh w-full">
+    <Tabs
+      value={ctrl.activeTab}
+      onValueChange={ctrl.handleChangeTab}
+      tabOrder={MANAGER_TAB_ORDER}
+      className="h-dvh min-h-0"
+    >
       <AppShell
         variant="page"
+        viewportMode="fill"
+        fullBleed
         headerMode="compact"
         title="代理管理"
-        className="proxy-manager-shell"
-        maxWidthClassName="max-w-2xl"
-        bodyClassName="gap-2.5 px-3 py-2.5 pb-24"
+        className="proxy-manager-shell min-h-0 flex-1"
+        bodyClassName="gap-2.5 py-2.5"
         headerLeading={
           <div className="flex size-7 items-center justify-center rounded-[var(--radius-control)] bg-[var(--accent-soft)] text-[var(--accent)]">
             <Globe className="size-3.5" />
@@ -93,6 +126,7 @@ function ProxyManagerWorkbench() {
             {isPreview ? '预览模式' : ctrl.daemonOnline ? '服务就绪' : '服务离线'}
           </Badge>
         }
+        bottomSlot={<ManagerBottomNav />}
       >
         {showOfflineBanner ? (
           <StatusBanner
@@ -124,119 +158,15 @@ function ProxyManagerWorkbench() {
           />
         ) : null}
 
-        {ctrl.activeTab === 'nodes' ? (
-          <div className="flex flex-col gap-3">
-            <StatusBarCard
-              status={ctrl.status}
-              activeSubscriptionName={ctrl.activeSubscriptionName}
-              subscriptionAlert={ctrl.subscriptionAlert}
-              hasSubscription={ctrl.hasSubscription}
-              busy={ctrl.busy}
-              showCoreVersion
-              traffic={ctrl.traffic}
-              closingConnections={ctrl.closingConnections}
-              onToggleEnabled={ctrl.handleToggleEnabled}
-              onChangeProxyMode={ctrl.handleChangeProxyMode}
-              onOpenDiagnostics={ctrl.handleOpenDiagnostics}
-              onGoToSubscriptions={() => ctrl.handleChangeTab('subscriptions')}
-              onCloseConnections={ctrl.handleCloseConnections}
-            />
-            <NodesTab
-              groups={ctrl.groups}
-              hasSubscription={ctrl.hasSubscription}
-              running={ctrl.status.running}
-              live={ctrl.nodesLive}
-              proxyMode={ctrl.status.proxyMode}
-              busy={ctrl.busy}
-              selectedGroupName={ctrl.selectedGroupName}
-              sortByDelay={ctrl.sortByDelay}
-              onToggleSortByDelay={ctrl.handleToggleSortByDelay}
-              testingNode={ctrl.testingNode}
-              testingNodes={ctrl.testingNodes}
-              testingGroup={ctrl.testingGroup}
-              onSelectGroup={ctrl.handleSelectGroup}
-              onSelectNode={ctrl.handleSelectNode}
-              onTestNodeDelay={ctrl.handleTestNodeDelay}
-              onTestGroupDelay={ctrl.handleTestGroupDelay}
-              onChangeProxyMode={ctrl.handleChangeProxyMode}
-              onGoToImport={ctrl.handleGoToImport}
-              onStartProxy={ctrl.handleStartProxy}
-            />
-          </div>
-        ) : null}
-
-        {ctrl.activeTab === 'activity' ? (
-          <ActivityTab
-            running={ctrl.status.running}
-            diagnostics={ctrl.diagnostics}
-            runningDiagnostics={ctrl.runningDiagnostics}
-            connectivity={ctrl.connectivity}
-            testingConnectivity={ctrl.testingConnectivity}
-            egressIp={ctrl.egressIp}
-            checkingEgressIp={ctrl.checkingEgressIp}
-            runningFullTest={ctrl.runningFullTest}
-            diagnosticsContext={diagnosticsContext}
-            connections={ctrl.connections}
-            connectionsLoading={ctrl.connectionsLoading}
-            connectionSearch={ctrl.connectionSearch}
-            closingConnections={ctrl.closingConnections}
-            onRunFullTest={ctrl.handleRunFullTest}
-            onTestConnectivity={ctrl.handleTestConnectivity}
-            onCheckEgressIp={ctrl.handleCheckEgressIp}
-            onRunDiagnostics={ctrl.handleRunDiagnostics}
-            onDiagnosticAction={handleDiagnosticAction}
-            onChangeConnectionSearch={ctrl.setConnectionSearch}
-            onRefreshConnections={ctrl.handleRefreshConnections}
-            onCloseConnections={ctrl.handleCloseConnections}
-          />
-        ) : null}
-
-        {ctrl.activeTab === 'subscriptions' ? (
-          <SubscriptionsTab
-            subscriptions={ctrl.subscriptions}
-            activeId={ctrl.status.activeSubscriptionId ?? null}
-            autoUpdateHours={ctrl.status.autoUpdateHours}
-            refreshingId={ctrl.refreshingSubId}
-            updatingId={ctrl.updatingSubId}
-            selectingId={ctrl.selectingSubId}
-            deletingId={ctrl.deletingSubId}
-            importing={ctrl.importingSub}
-            openImportSignal={ctrl.openImportSignal}
-            onImportSubscription={ctrl.handleImportSubscription}
-            onUpdateSubscription={ctrl.handleUpdateSubscription}
-            onSelectSubscription={ctrl.handleSelectSubscription}
-            onRefreshSubscription={ctrl.handleRefreshSubscription}
-            onDeleteSubscription={ctrl.handleDeleteSubscription}
-            onChangeAutoUpdate={ctrl.handleChangeAutoUpdate}
-          />
-        ) : null}
-
-        {ctrl.activeTab === 'settings' ? (
-          <SettingsTab
-            status={ctrl.status}
-            settings={ctrl.settings}
-            coreUpdateStatus={ctrl.coreUpdateStatus}
-            checkingCoreUpdate={ctrl.checkingCoreUpdate}
-            startingCoreUpdate={ctrl.startingCoreUpdate}
-            rollingBackCore={ctrl.rollingBackCore}
-            restoringCore={ctrl.restoringCore}
-            foregroundPackage={ctrl.foregroundPackage}
-            busy={ctrl.busy}
-            savingAdvanced={ctrl.savingAdvanced}
-            savingAppRouting={ctrl.savingAppRouting}
-            onCheckCoreUpdate={ctrl.handleCheckCoreUpdate}
-            onStartCoreUpdate={ctrl.handleStartCoreUpdate}
-            onRollbackCore={ctrl.handleRollbackCore}
-            onRestoreBundledCore={ctrl.handleRestoreBundledCore}
-            onUpdateAdvancedConfig={ctrl.handleUpdateAdvancedConfig}
-            onSetAppRouting={ctrl.handleSetAppRouting}
-            onRollbackNetwork={ctrl.handleRollbackNetwork}
-          />
-        ) : null}
+        <ProxyManagerTabs
+          ctrl={ctrl}
+          visitedTabs={visitedTabs}
+          diagnosticsContext={diagnosticsContext}
+          onGoToSubscriptions={handleGoToSubscriptions}
+          onDiagnosticAction={handleDiagnosticAction}
+        />
       </AppShell>
-
-      <ManagerBottomNav activeTab={ctrl.activeTab} onChangeTab={ctrl.handleChangeTab} />
-    </div>
+    </Tabs>
   );
 }
 

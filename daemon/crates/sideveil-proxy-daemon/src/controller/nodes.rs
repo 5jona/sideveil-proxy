@@ -8,7 +8,7 @@ use proxy_core::rpc::{
     SetModeParams, TestDelayParams, TestDelayResponse, TestGroupDelayParams,
     TestGroupDelayResponse,
 };
-use proxy_core::state::load_subscription_yaml;
+use proxy_core::state::{load_subscription_yaml, subscription_yaml_path};
 use proxy_core::subscription::validate_subscription_url;
 use proxy_core::types::{ProxyGroupView, ProxyMode};
 use proxy_core::{DEFAULT_DELAY_TEST_URL, DEFAULT_DELAY_TIMEOUT_MS};
@@ -17,6 +17,7 @@ use tokio::sync::MutexGuard;
 
 use super::error::{ControllerError, ControllerResult};
 use super::lifecycle::sync_global_selector_if_direct;
+use super::slot::CachedGroupOrder;
 use super::{ProxyController, now_ms, parse_params, to_value};
 
 pub(super) const MIN_DELAY_TIMEOUT_MS: u32 = 500;
@@ -145,19 +146,53 @@ impl ProxyController {
         Ok(to_value(&status))
     }
 
-    async fn load_group_order(&self, active_sub_id: Option<String>) -> Vec<String> {
+    pub(super) async fn load_group_order(&self, active_sub_id: Option<String>) -> Vec<String> {
         let Some(id) = active_sub_id else {
             return Vec::new();
         };
+        let cached = {
+            let g = self.inner.lock().await;
+            g.group_order_cache
+                .as_ref()
+                .filter(|c| c.sub_id == id)
+                .cloned()
+        };
         let data_dir = self.data_dir.clone();
-        tokio::task::spawn_blocking(move || {
-            load_subscription_yaml(&data_dir, &id)
-                .ok()
-                .map(|raw| extract_group_order(&raw))
-                .unwrap_or_default()
+        let sub_id = id;
+        let outcome = tokio::task::spawn_blocking(move || {
+            let path = subscription_yaml_path(&data_dir, &sub_id).ok()?;
+            let meta = std::fs::metadata(&path).ok()?;
+            let (yaml_len, yaml_mtime) = (meta.len(), meta.modified().ok());
+            if let Some(hit) = cached
+                && hit.yaml_len == yaml_len
+                && hit.yaml_mtime == yaml_mtime
+            {
+                return Some((hit.order, None));
+            }
+            let raw = std::fs::read_to_string(&path).ok()?;
+            let order = extract_group_order(&raw);
+            let entry = CachedGroupOrder {
+                sub_id,
+                yaml_len,
+                yaml_mtime,
+                order: order.clone(),
+            };
+            Some((order, Some(entry)))
         })
         .await
-        .unwrap_or_default()
+        .ok()
+        .flatten();
+
+        let Some((order, refreshed)) = outcome else {
+            return Vec::new();
+        };
+        if let Some(entry) = refreshed {
+            let mut g = self.inner.lock().await;
+            if g.state.active_subscription_id.as_deref() == Some(entry.sub_id.as_str()) {
+                g.group_order_cache = Some(entry);
+            }
+        }
+        order
     }
 
     /// Loads current strategy groups from the live Mihomo REST API when running,
@@ -174,6 +209,13 @@ impl ProxyController {
                 guard.state.proxy_mode == ProxyMode::Global,
             )
         };
+
+        if let Some(client) = api {
+            let group_order = self.load_group_order(active_sub_id).await;
+            let groups = client.list_groups(&group_order, include_global).await?;
+            return Ok((groups, true));
+        }
+
         let raw_yaml = if let Some(id) = active_sub_id {
             let data_dir = self.data_dir.clone();
             tokio::task::spawn_blocking(move || load_subscription_yaml(&data_dir, &id).ok())
@@ -183,15 +225,6 @@ impl ProxyController {
         } else {
             None
         };
-
-        if let Some(client) = api {
-            let group_order = raw_yaml
-                .as_deref()
-                .map(extract_group_order)
-                .unwrap_or_default();
-            let groups = client.list_groups(&group_order, include_global).await?;
-            return Ok((groups, true));
-        }
 
         if let Some(yaml) = raw_yaml {
             let groups = parse_static_groups_for_mode(&yaml, &selected_nodes, include_global)?;

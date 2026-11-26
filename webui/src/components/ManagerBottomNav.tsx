@@ -1,9 +1,9 @@
 /**
- * Fixed 4-tab mobile bottom navigation bar for KernelSU Manager WebUI (`节点` / `测试` / `订阅` / `设置`)
- * with safe-area bottom inset clearance and generous touch targets.
+ * Docked 4-tab bottom module selector for KernelSU Manager WebUI (`节点` / `测试` / `订阅` / `设置`)
+ * built on `@gojona/ui` `<BottomNav>` and `<TabsTrigger>` with 1:1 swipe indicator sync.
  */
 
-import { cn } from '@gojona/ui';
+import { BottomNav, TabsTrigger } from '@gojona/ui';
 import { Activity, Network, Rss, Settings2 } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { ProxyTabId } from '../types.ts';
@@ -15,6 +15,14 @@ interface NavTabItem {
   Icon: ComponentType<{ className?: string }>;
 }
 
+/** Explicit horizontal swipe order for KernelSU Manager bottom navigation tabs. */
+export const MANAGER_TAB_ORDER: readonly ProxyTabId[] = [
+  'nodes',
+  'activity',
+  'subscriptions',
+  'settings',
+];
+
 const MANAGER_NAV_ITEMS: readonly NavTabItem[] = [
   { id: 'nodes', label: '节点', ariaLabel: '切换到节点页', Icon: Network },
   { id: 'activity', label: '测试', ariaLabel: '切换到网络连接测试页', Icon: Activity },
@@ -22,51 +30,17 @@ const MANAGER_NAV_ITEMS: readonly NavTabItem[] = [
   { id: 'settings', label: '设置', ariaLabel: '切换到内核与高级设置页', Icon: Settings2 },
 ];
 
-/** Props for {@link ManagerBottomNav}. */
-export interface ManagerBottomNavProps {
-  activeTab: ProxyTabId;
-  onChangeTab: (tab: ProxyTabId) => void;
-}
-
 /**
- * Renders the sticky bottom tab bar anchored to the bottom of the mobile viewport.
+ * Renders the full-width bottom module dock inside `<AppShell bottomSlot={...}>`.
  */
-export function ManagerBottomNav({ activeTab, onChangeTab }: ManagerBottomNavProps) {
+export function ManagerBottomNav() {
   return (
-    <nav
-      aria-label="主导航栏"
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border-hairline)] bg-[color-mix(in_oklab,var(--surface-card)_92%,transparent)] backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
-    >
-      <div className="mx-auto grid max-w-2xl grid-cols-4">
-        {MANAGER_NAV_ITEMS.map(({ id, label, ariaLabel, Icon }) => {
-          const active = activeTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              aria-current={active ? 'page' : undefined}
-              aria-label={ariaLabel}
-              onClick={() => onChangeTab(id)}
-              className={cn(
-                'flex min-h-[56px] cursor-pointer flex-col items-center justify-center gap-1 px-2 py-2 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]',
-                active
-                  ? 'text-[var(--accent)]'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
-              )}
-            >
-              <span
-                className={cn(
-                  'flex h-7 w-12 items-center justify-center rounded-full transition-colors duration-150',
-                  active && 'bg-[var(--accent-soft)]',
-                )}
-              >
-                <Icon className="size-4" />
-              </span>
-              <span>{label}</span>
-            </button>
-          );
-        })}
-      </div>
-    </nav>
+    <BottomNav aria-label="主导航栏">
+      {MANAGER_NAV_ITEMS.map(({ id, label, ariaLabel, Icon }) => (
+        <TabsTrigger key={id} value={id} icon={<Icon className="size-4" />} aria-label={ariaLabel}>
+          {label}
+        </TabsTrigger>
+      ))}
+    </BottomNav>
   );
 }
