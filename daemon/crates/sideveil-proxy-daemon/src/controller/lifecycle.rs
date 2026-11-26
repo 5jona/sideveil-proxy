@@ -10,9 +10,8 @@ use std::time::Duration;
 
 use proxy_core::DEFAULT_CONTROLLER_PORT;
 use proxy_core::config_gen::{
-    ProxySynthesisOptions, RuntimeConfigOptions, synthesize_mihomo_config_with_options,
+    ProxySynthesisOptions, RuntimeConfigOptions, synthesize_mihomo_config_with_options_and_groups,
 };
-use proxy_core::groups::extract_group_order;
 use proxy_core::state::{load_subscription_yaml, write_atomic};
 use proxy_core::types::ProxyMode;
 use tokio::sync::MutexGuard;
@@ -258,8 +257,8 @@ impl ProxyController {
         let geodata_dir = self.core_paths.bundled_geodata_dir.clone();
         tokio::task::spawn_blocking(move || {
             let raw_yaml = load_subscription_yaml(&data_dir, &sub_id)?;
-            let group_order = extract_group_order(&raw_yaml);
-            let rendered = synthesize_mihomo_config_with_options(&raw_yaml, &opts, &synthesis)?;
+            let (rendered, group_order) =
+                synthesize_mihomo_config_with_options_and_groups(&raw_yaml, &opts, &synthesis)?;
             let work_dir = data_dir.join("runtime");
             std::fs::create_dir_all(&work_dir)?;
             seed_bundled_geodata(geodata_dir.as_deref(), &work_dir);

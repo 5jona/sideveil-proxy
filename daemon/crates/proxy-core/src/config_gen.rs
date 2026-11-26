@@ -219,10 +219,20 @@ pub fn synthesize_mihomo_config_with_options(
     opts: &RuntimeConfigOptions,
     synthesis: &ProxySynthesisOptions,
 ) -> Result<String, ConfigGenError> {
-    let (mut root, _parsed_sub) = parse_clash_yaml_mapping(raw_yaml)?;
+    synthesize_mihomo_config_with_options_and_groups(raw_yaml, opts, synthesis).map(|(out, _)| out)
+}
+
+/// Synthesizes a hardened Mihomo runtime YAML configuration with explicit [`ProxySynthesisOptions`]
+/// and returns the ordered `proxy-groups` names extracted during the same single YAML parse.
+pub fn synthesize_mihomo_config_with_options_and_groups(
+    raw_yaml: &str,
+    opts: &RuntimeConfigOptions,
+    synthesis: &ProxySynthesisOptions,
+) -> Result<(String, Vec<String>), ConfigGenError> {
+    let (mut root, parsed_sub) = parse_clash_yaml_mapping(raw_yaml)?;
 
     for key in CONFLICTING_ROOT_KEYS {
-        root.remove(ykey(key));
+        root.remove(*key);
     }
     sanitize_all_provider_paths(&mut root);
 
@@ -260,9 +270,9 @@ pub fn synthesize_mihomo_config_with_options(
     if synthesis.sniff_enabled {
         root.insert(ykey("sniffer"), build_sniffer_block());
     } else {
-        root.remove(ykey("sniffer"));
+        root.remove("sniffer");
     }
 
     let out = serde_yaml_ng::to_string(&Value::Mapping(root))?;
-    Ok(out)
+    Ok((out, parsed_sub.group_names))
 }

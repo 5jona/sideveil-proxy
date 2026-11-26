@@ -55,14 +55,10 @@ pub(crate) fn parse_clash_yaml_mapping(
     };
 
     let proxy_names = extract_named_entries(&root, "proxies");
-    let has_proxies = root
-        .get(Value::String("proxies".to_owned()))
-        .and_then(Value::as_sequence)
-        .is_some_and(|seq| !seq.is_empty())
-        && !proxy_names.is_empty();
+    let has_proxies = !proxy_names.is_empty();
 
     let has_providers = root
-        .get(Value::String("proxy-providers".to_owned()))
+        .get("proxy-providers")
         .and_then(Value::as_mapping)
         .is_some_and(|map| !map.is_empty());
 
@@ -109,21 +105,22 @@ pub fn normalize_subscription_payload(
 }
 
 fn extract_named_entries(root: &Mapping, key: &str) -> Vec<String> {
-    root.get(Value::String(key.to_owned()))
-        .and_then(Value::as_sequence)
-        .map(|seq| {
-            seq.iter()
-                .filter_map(|item| {
-                    item.as_mapping()
-                        .and_then(|map| map.get(Value::String("name".to_owned())))
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    let Some(seq) = root.get(key).and_then(Value::as_sequence) else {
+        return Vec::new();
+    };
+    let mut names = Vec::with_capacity(seq.len());
+    for item in seq {
+        if let Some(name) = item
+            .as_mapping()
+            .and_then(|map| map.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names
 }
 
 /// Parses standard Clash `Subscription-Userinfo` header values such as
