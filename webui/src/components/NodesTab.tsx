@@ -5,7 +5,7 @@
 
 import { Button, EmptyState, type FilterChipOption, FilterChips, StatusBanner } from '@gojona/ui';
 import { Network, Play, Search } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { filterNodes, resolveEffectiveChain, sortNodesByDelay } from '../nodeState.ts';
 import type { ProxyGroupView, ProxyMode } from '../types.ts';
 import { NodeRowCard } from './NodeRowCard.tsx';
@@ -38,7 +38,7 @@ export interface NodesTabProps {
 /**
  * Renders the strategy group selector, node search & filter toolbar, and node list cards.
  */
-export function NodesTab({
+export const NodesTab = memo(function NodesTab({
   groups,
   hasSubscription,
   running,
@@ -66,13 +66,22 @@ export function NodesTab({
   const listRef = useRef<HTMLUListElement | null>(null);
 
   const sortByDelay = controlledSortByDelay ?? localSortByDelay;
-  const handleToggleSort = () => {
+  const handleToggleSort = useCallback(() => {
     if (onToggleSortByDelay) {
       onToggleSortByDelay();
     } else {
       setLocalSortByDelay((prev) => !prev);
     }
-  };
+  }, [onToggleSortByDelay]);
+
+  const handleToggleHideUnavailable = useCallback(() => {
+    setHideUnavailable((prev) => !prev);
+  }, []);
+
+  const handleClearFilter = useCallback(() => {
+    setSearchQuery('');
+    setHideUnavailable(false);
+  }, []);
 
   const groupMap = useMemo(() => new Map(groups.map((g) => [g.name, g])), [groups]);
 
@@ -221,7 +230,7 @@ export function NodesTab({
         hideUnavailable={hideUnavailable}
         onChangeSearch={setSearchQuery}
         onToggleSort={handleToggleSort}
-        onToggleHideUnavailable={() => setHideUnavailable((prev) => !prev)}
+        onToggleHideUnavailable={handleToggleHideUnavailable}
         onTestGroupDelay={onTestGroupDelay}
         onLocateSelected={handleLocateSelected}
       />
@@ -232,14 +241,7 @@ export function NodesTab({
           title="未找到匹配的节点"
           description="可尝试更换搜索词或关闭「隐藏超时」筛选。"
           action={
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setSearchQuery('');
-                setHideUnavailable(false);
-              }}
-            >
+            <Button size="sm" variant="secondary" onClick={handleClearFilter}>
               清除筛选条件
             </Button>
           }
@@ -247,7 +249,11 @@ export function NodesTab({
       ) : (
         <ul
           ref={listRef}
-          className="flex flex-col gap-1.5"
+          className={
+            compact
+              ? 'flex flex-col gap-1.5'
+              : 'grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3'
+          }
           aria-label={`${activeGroup.name} 节点列表`}
         >
           {displayedNodes.map((node) => {
@@ -275,4 +281,4 @@ export function NodesTab({
       )}
     </div>
   );
-}
+});

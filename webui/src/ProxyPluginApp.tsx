@@ -40,6 +40,7 @@ function ProxyDrawerWorkbench() {
       <AppShell
         variant="drawer"
         headerMode="compact"
+        fullBleed
         title="代理控制"
         bodyClassName="flex flex-col px-2.5 py-2"
         className={

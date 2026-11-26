@@ -146,9 +146,7 @@ compute_plugin_stamp() {
     {
         [ -f "${MODDIR}/module.prop" ] && "$hash_cmd" "${MODDIR}/module.prop" 2>/dev/null
         (
-            cd "$src_root" 2>/dev/null && find . -type f | sort | while IFS= read -r rel; do
-                "$hash_cmd" "$rel" 2>/dev/null
-            done
+            cd "$src_root" 2>/dev/null && find . -type f | LC_ALL=C sort | tr '\n' '\0' | xargs -0 "$hash_cmd" 2>/dev/null
         )
     } | "$hash_cmd" 2>/dev/null | awk '{print $1}'
 }

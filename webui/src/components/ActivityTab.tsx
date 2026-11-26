@@ -153,17 +153,19 @@ export function ActivityTab({
         </div>
       </Card>
 
-      <ConnectivityMatrixCard
-        connectivity={connectivity}
-        testing={testingConnectivity || runningFullTest}
-        onTest={onTestConnectivity}
-      />
+      <div className="pochita-adaptive-grid">
+        <ConnectivityMatrixCard
+          connectivity={connectivity}
+          testing={testingConnectivity || runningFullTest}
+          onTest={onTestConnectivity}
+        />
 
-      <EgressIpCard
-        egressIp={egressIp}
-        checking={checkingEgressIp || runningFullTest}
-        onCheck={onCheckEgressIp}
-      />
+        <EgressIpCard
+          egressIp={egressIp}
+          checking={checkingEgressIp || runningFullTest}
+          onCheck={onCheckEgressIp}
+        />
+      </div>
 
       <DiagnosticsCard
         diagnostics={diagnostics}

@@ -24,6 +24,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
+import { memo } from 'react';
 import { isPackageRouted } from '../appRoutingHelpers.ts';
 import { formatSpeed } from '../formatters.ts';
 import {
@@ -69,7 +70,7 @@ export interface StatusBarCardProps {
 /**
  * Renders the primary proxy control summary card shared by SideVeil Drawer and KernelSU Manager.
  */
-export function StatusBarCard({
+export const StatusBarCard = memo(function StatusBarCard({
   status,
   activeSubscriptionName,
   subscriptionAlert = null,
@@ -146,49 +147,56 @@ export function StatusBarCard({
           />
         </div>
 
-        <SegmentedControl
-          options={PROXY_MODE_OPTIONS}
-          value={status.proxyMode}
-          onValueChange={onChangeProxyMode}
-          size="sm"
-          fullWidth
-          ariaLabel="代理分流模式切换"
-        />
+        <div
+          className={cn(
+            'flex flex-col gap-2',
+            !compact && status.running && 'md:grid md:grid-cols-2 md:items-center',
+          )}
+        >
+          <SegmentedControl
+            options={PROXY_MODE_OPTIONS}
+            value={status.proxyMode}
+            onValueChange={onChangeProxyMode}
+            size="sm"
+            fullWidth
+            ariaLabel="代理分流模式切换"
+          />
 
-        {status.running ? (
-          <div
-            className={cn(
-              'flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--surface-elevated)]',
-              compact ? 'px-2 py-1' : 'px-2.5 py-1.5',
-            )}
-          >
-            <div className="flex min-w-0 flex-1 items-center gap-2 text-[11px] text-[var(--text-secondary)] tabular-nums">
-              <span className="inline-flex shrink-0 items-center gap-0.5 text-[var(--text-primary)]">
-                <ArrowUp className="size-3 text-[var(--accent)]" aria-hidden="true" />
-                {formatSpeed(traffic?.upBps ?? 0)}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex shrink-0 items-center gap-0.5 text-[var(--text-primary)]">
-                <ArrowDown className="size-3 text-[var(--success)]" aria-hidden="true" />
-                {formatSpeed(traffic?.downBps ?? 0)}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="truncate">{traffic?.activeConnections ?? 0} 连接</span>
+          {status.running ? (
+            <div
+              className={cn(
+                'flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--surface-elevated)]',
+                compact ? 'px-2 py-1' : 'px-2.5 py-1.5',
+              )}
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2 text-[11px] text-[var(--text-secondary)] tabular-nums">
+                <span className="inline-flex shrink-0 items-center gap-0.5 text-[var(--text-primary)]">
+                  <ArrowUp className="size-3 text-[var(--accent)]" aria-hidden="true" />
+                  {formatSpeed(traffic?.upBps ?? 0)}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex shrink-0 items-center gap-0.5 text-[var(--text-primary)]">
+                  <ArrowDown className="size-3 text-[var(--success)]" aria-hidden="true" />
+                  {formatSpeed(traffic?.downBps ?? 0)}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="truncate">{traffic?.activeConnections ?? 0} 连接</span>
+              </div>
+              {onCloseConnections ? (
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  disabled={closingConnections}
+                  aria-label="清理全部活跃连接"
+                  title="清理连接"
+                  onClick={() => void onCloseConnections()}
+                >
+                  <Trash2 className={cn('size-3.5', closingConnections && 'animate-pulse')} />
+                </Button>
+              ) : null}
             </div>
-            {onCloseConnections ? (
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                disabled={closingConnections}
-                aria-label="清理全部活跃连接"
-                title="清理连接"
-                onClick={() => void onCloseConnections()}
-              >
-                <Trash2 className={cn('size-3.5', closingConnections && 'animate-pulse')} />
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
+          ) : null}
+        </div>
 
         {showForegroundRouting && foregroundPackage && onToggleAppPackage ? (
           <div className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--border-hairline)] bg-[var(--surface-elevated)] px-2.5 py-1.5">
@@ -257,4 +265,4 @@ export function StatusBarCard({
       ) : null}
     </div>
   );
-}
+});

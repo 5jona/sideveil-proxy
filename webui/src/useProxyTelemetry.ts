@@ -3,6 +3,7 @@
  * On-demand connectivity/egress/diagnostics probes live in `useProxyConnectivityTests.ts`.
  */
 
+import type { RuntimeEnv } from '@gojona/bridge';
 import { usePanelVisibility } from '@gojona/sideveil-sdk';
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import { formatProxyError } from './errors.ts';
@@ -18,13 +19,15 @@ import type {
 } from './types.ts';
 import { useProxyConnectivityTests } from './useProxyConnectivityTests.ts';
 
-const TRAFFIC_POLL_INTERVAL_MS = 1500;
+const DEFAULT_TRAFFIC_POLL_INTERVAL_MS = 1800;
+const KSU_TRAFFIC_POLL_INTERVAL_MS = 2200;
 const CONNECTIONS_POLL_INTERVAL_MS = 2500;
 const DEFAULT_CONNECTIONS_LIMIT = 80;
 
 /** Dependencies injected into {@link useProxyTelemetry}. */
 export interface ProxyTelemetryDeps {
   mountedRef: RefObject<boolean>;
+  runtimeEnv?: RuntimeEnv;
   running: boolean;
   backendOnline: boolean;
   activeTab: ProxyTabId;
@@ -44,6 +47,7 @@ export interface ProxyTelemetryDeps {
  */
 export function useProxyTelemetry({
   mountedRef,
+  runtimeEnv,
   running,
   backendOnline,
   activeTab,
@@ -58,6 +62,9 @@ export function useProxyTelemetry({
   checkEgressIp,
 }: ProxyTelemetryDeps) {
   const { visible } = usePanelVisibility();
+  const [docVisible, setDocVisible] = useState(
+    () => typeof document === 'undefined' || !document.hidden,
+  );
   const [traffic, setTraffic] = useState<ProxyTrafficResponse | null>(null);
   const [connections, setConnections] = useState<ListConnectionsResponse | null>(null);
   const [connectionsLoading, setConnectionsLoading] = useState(false);
@@ -66,6 +73,23 @@ export function useProxyTelemetry({
 
   const searchRef = useRef(connectionSearch);
   searchRef.current = connectionSearch;
+  const prevConnSampleRef = useRef<{
+    uploadTotal: number;
+    downloadTotal: number;
+    atMs: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = () => setDocVisible(!document.hidden);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
+
+  const effectiveVisible = visible && docVisible;
+  const useConnectionsForTraffic = pollConnections && activeTab === 'activity';
+  const trafficPollIntervalMs =
+    runtimeEnv === 'ksu' ? KSU_TRAFFIC_POLL_INTERVAL_MS : DEFAULT_TRAFFIC_POLL_INTERVAL_MS;
 
   const tests = useProxyConnectivityTests({
     mountedRef,
@@ -95,7 +119,41 @@ export function useProxyTelemetry({
           ...(trimmed.length > 0 ? { search: trimmed } : {}),
         };
         const res = await listConnections(params);
-        if (mountedRef.current && res) setConnections(res);
+        if (!mountedRef.current || !res) return;
+        setConnections(res);
+        const nowMs = Date.now();
+        const prev = prevConnSampleRef.current;
+        if (prev && nowMs > prev.atMs) {
+          const dtSec = (nowMs - prev.atMs) / 1000;
+          const upBps =
+            res.uploadTotal >= prev.uploadTotal
+              ? Math.round((res.uploadTotal - prev.uploadTotal) / dtSec)
+              : 0;
+          const downBps =
+            res.downloadTotal >= prev.downloadTotal
+              ? Math.round((res.downloadTotal - prev.downloadTotal) / dtSec)
+              : 0;
+          setTraffic({
+            upBps,
+            downBps,
+            upTotal: res.uploadTotal,
+            downTotal: res.downloadTotal,
+            activeConnections: res.totalCount,
+          });
+        } else {
+          setTraffic((prevTraffic) => ({
+            upBps: prevTraffic?.upBps ?? 0,
+            downBps: prevTraffic?.downBps ?? 0,
+            upTotal: res.uploadTotal,
+            downTotal: res.downloadTotal,
+            activeConnections: res.totalCount,
+          }));
+        }
+        prevConnSampleRef.current = {
+          uploadTotal: res.uploadTotal,
+          downloadTotal: res.downloadTotal,
+          atMs: nowMs,
+        };
       } catch (err) {
         if (manual && mountedRef.current) pushToast(formatProxyError(err), 'danger');
       } finally {
@@ -107,32 +165,50 @@ export function useProxyTelemetry({
 
   useEffect(() => {
     if (!running || !backendOnline) {
+      prevConnSampleRef.current = null;
       setTraffic(null);
       return;
     }
-    if (!visible) return;
+    if (!effectiveVisible || useConnectionsForTraffic) return;
     void fetchTraffic();
     const timer = window.setInterval(() => {
-      if (!document.hidden) void fetchTraffic();
-    }, TRAFFIC_POLL_INTERVAL_MS);
+      void fetchTraffic();
+    }, trafficPollIntervalMs);
     return () => window.clearInterval(timer);
-  }, [backendOnline, fetchTraffic, running, visible]);
+  }, [
+    backendOnline,
+    effectiveVisible,
+    fetchTraffic,
+    running,
+    trafficPollIntervalMs,
+    useConnectionsForTraffic,
+  ]);
 
   useEffect(() => {
     if (!pollConnections || !running || !backendOnline) {
+      prevConnSampleRef.current = null;
       if (!running || !backendOnline) setConnections(null);
       return;
     }
-    if (activeTab !== 'activity' || !visible) return;
+    if (activeTab !== 'activity' || !effectiveVisible) {
+      prevConnSampleRef.current = null;
+      return;
+    }
     void fetchConnections(false);
     const timer = window.setInterval(() => {
-      if (!document.hidden) void fetchConnections(false);
+      void fetchConnections(false);
     }, CONNECTIONS_POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [activeTab, backendOnline, fetchConnections, pollConnections, running, visible]);
+  }, [activeTab, backendOnline, effectiveVisible, fetchConnections, pollConnections, running]);
 
   useEffect(() => {
-    if (!pollConnections || activeTab !== 'activity' || !running || !backendOnline || !visible) {
+    if (
+      !pollConnections ||
+      activeTab !== 'activity' ||
+      !running ||
+      !backendOnline ||
+      !effectiveVisible
+    ) {
       return;
     }
     const debounce = window.setTimeout(() => {
@@ -143,10 +219,10 @@ export function useProxyTelemetry({
     activeTab,
     backendOnline,
     connectionSearch,
+    effectiveVisible,
     fetchConnections,
     pollConnections,
     running,
-    visible,
   ]);
 
   const handleRefreshConnections = useCallback(() => {

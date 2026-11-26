@@ -33,7 +33,7 @@ use sideveil_protocol::sensor::NetworkContextSnapshot;
 use tokio::sync::{Mutex, broadcast};
 
 use self::error::{ControllerError, ControllerResult};
-use self::slot::{NetworkSwitchKey, RuntimeSlot};
+use self::slot::{CachedConnectionsSnapshot, NetworkSwitchKey, RuntimeSlot};
 use crate::updater::verify::probe_binary_version;
 use crate::updater::{CoreBinaryPaths, CoreUpdateState};
 
@@ -44,6 +44,7 @@ pub struct ProxyController {
     core_paths: CoreBinaryPaths,
     lifecycle_lock: Mutex<()>,
     inner: Mutex<RuntimeSlot>,
+    connections_cache: Mutex<Option<CachedConnectionsSnapshot>>,
     update_state: Mutex<CoreUpdateState>,
     update_downloaded_bytes: Arc<AtomicU64>,
     update_total_bytes: Arc<AtomicU64>,
@@ -65,6 +66,7 @@ impl ProxyController {
             core_paths,
             lifecycle_lock: Mutex::new(()),
             inner: Mutex::new(RuntimeSlot::new(state)),
+            connections_cache: Mutex::new(None),
             update_state: Mutex::new(CoreUpdateState::default()),
             update_downloaded_bytes: Arc::new(AtomicU64::new(0)),
             update_total_bytes: Arc::new(AtomicU64::new(0)),
@@ -233,6 +235,7 @@ impl ProxyController {
         tokio::task::spawn_blocking(move || save_subscription_yaml(&data_dir, &id, &yaml))
             .await
             .map_err(|err| ControllerError::Io(io::Error::other(err.to_string())))??;
+        self.inner.lock().await.group_order_cache = None;
         Ok(())
     }
 
@@ -243,6 +246,7 @@ impl ProxyController {
         {
             eprintln!("[{PLUGIN_ID}] failed to remove subscription YAML: {err}");
         }
+        self.inner.lock().await.group_order_cache = None;
     }
 
     async fn get_status(&self) -> ProxyStatusResponse {

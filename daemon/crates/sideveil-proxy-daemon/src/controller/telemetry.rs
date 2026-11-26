@@ -1,6 +1,7 @@
 //! Live traffic, active connection listing/flushing, and connectivity diagnostics RPC handlers.
 
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use proxy_core::config_gen::effective_dns_enhanced_mode;
 use proxy_core::rpc::{
@@ -9,16 +10,39 @@ use proxy_core::rpc::{
 use serde_json::Value;
 
 use super::error::ControllerResult;
+use super::slot::CachedConnectionsSnapshot;
 use super::{ProxyController, parse_params, to_value};
 use crate::connectivity::egress::check_egress_ip;
 use crate::connectivity::run_connectivity_test;
 use crate::diagnostics::{DiagnosticsContext, run_diagnostics};
-use crate::mihomo_api::summarize_connections;
+use crate::mihomo_api::{MihomoApiClient, RawConnectionsResp, summarize_connections};
 
 const DEFAULT_CONNECTIONS_LIMIT: usize = 100;
 const MAX_CONNECTIONS_LIMIT: usize = 200;
+const CONNECTIONS_CACHE_TTL: Duration = Duration::from_millis(400);
 
 impl ProxyController {
+    async fn get_connections_cached(
+        &self,
+        client: &MihomoApiClient,
+        generation: Option<u64>,
+    ) -> ControllerResult<Arc<RawConnectionsResp>> {
+        let mut cache = self.connections_cache.lock().await;
+        if let Some(entry) = cache.as_ref()
+            && entry.generation == generation
+            && entry.fetched_at.elapsed() < CONNECTIONS_CACHE_TTL
+        {
+            return Ok(Arc::clone(&entry.raw));
+        }
+        let raw = Arc::new(client.get_connections().await?);
+        *cache = Some(CachedConnectionsSnapshot {
+            generation,
+            fetched_at: Instant::now(),
+            raw: Arc::clone(&raw),
+        });
+        Ok(raw)
+    }
+
     /// Handles `proxy.closeConnections` by flushing all active Mihomo connections.
     pub(super) async fn rpc_close_connections(&self) -> ControllerResult<Value> {
         let api = self.inner.lock().await.api.clone();
@@ -26,17 +50,21 @@ impl ProxyController {
             return Ok(to_value(&CloseConnectionsResponse { closed: false }));
         };
         client.close_all_connections().await?;
+        *self.connections_cache.lock().await = None;
         Ok(to_value(&CloseConnectionsResponse { closed: true }))
     }
 
     /// Handles `proxy.getTraffic` by computing live throughput and active connection counts
     /// from Mihomo's `GET /connections` counters.
     pub(super) async fn rpc_get_traffic(&self) -> ControllerResult<Value> {
-        let api = self.inner.lock().await.api.clone();
+        let (api, generation) = {
+            let g = self.inner.lock().await;
+            (g.api.clone(), g.proc_generation)
+        };
         let Some(client) = api else {
             return Ok(to_value(&ProxyTrafficResponse::default()));
         };
-        let raw = client.get_connections().await?;
+        let raw = self.get_connections_cached(&client, generation).await?;
         let active_connections = raw
             .connections
             .as_ref()
@@ -82,15 +110,18 @@ impl ProxyController {
         } else {
             parse_params(params)?
         };
-        let api = self.inner.lock().await.api.clone();
+        let (api, generation) = {
+            let g = self.inner.lock().await;
+            (g.api.clone(), g.proc_generation)
+        };
         let Some(client) = api else {
             return Ok(to_value(&ListConnectionsResponse::default()));
         };
         let limit = p.limit.map_or(DEFAULT_CONNECTIONS_LIMIT, |v| {
             (v as usize).clamp(1, MAX_CONNECTIONS_LIMIT)
         });
-        let raw = client.get_connections().await?;
-        let summary = summarize_connections(raw, p.search.as_deref(), limit);
+        let raw = self.get_connections_cached(&client, generation).await?;
+        let summary = summarize_connections(&raw, p.search.as_deref(), limit);
         Ok(to_value(&summary))
     }
 

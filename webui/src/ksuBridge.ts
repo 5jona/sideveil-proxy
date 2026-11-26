@@ -15,7 +15,14 @@ import {
 import { resolvePluginOrigin } from '@gojona/sideveil-sdk';
 import { PROXY_METHODS } from './generated/proxyContract.ts';
 import { PROXY_PLUGIN_MANIFEST } from './manifest.ts';
-import { createMockProxyHandlers } from './mockProxyBridge.ts';
+
+type MockProxyHandlers = ReturnType<typeof import('./mockProxyBridge.ts').createMockProxyHandlers>;
+let mockHandlersPromise: Promise<MockProxyHandlers> | null = null;
+
+function loadMockProxyHandlers(): Promise<MockProxyHandlers> {
+  mockHandlersPromise ??= import('./mockProxyBridge.ts').then((m) => m.createMockProxyHandlers());
+  return mockHandlersPromise;
+}
 
 export const DAEMON_BIN_PATH = '/data/adb/modules/sideveil_proxy/bin/sideveil-proxy-daemon';
 export const SERVICE_SCRIPT_PATH = '/data/adb/modules/sideveil_proxy/service.sh';
@@ -220,15 +227,15 @@ export function createProxyBridgeOptions(surface: 'drawer' | 'manager'): BridgeO
     };
   }
 
-  const mocks = createMockProxyHandlers();
   return {
     allowUrlOverride: false,
     ...(surface === 'drawer'
       ? { allowedOrigins: [resolvePluginOrigin(PROXY_PLUGIN_MANIFEST.id)] }
       : {}),
     mockNamespace: 'sideveil-proxy',
-    onMockRpc: mocks.onMockRpc,
-    onMockPluginInvoke: mocks.onMockPluginInvoke,
-    onMockExec: mocks.onMockExec,
+    onMockRpc: async (method, params) => (await loadMockProxyHandlers()).onMockRpc(method, params),
+    onMockPluginInvoke: async (method, params) =>
+      (await loadMockProxyHandlers()).onMockPluginInvoke(method, params),
+    onMockExec: async (cmd, options) => (await loadMockProxyHandlers()).onMockExec(cmd, options),
   };
 }

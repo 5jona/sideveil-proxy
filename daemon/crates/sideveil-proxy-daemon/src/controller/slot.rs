@@ -1,6 +1,7 @@
 //! In-memory runtime state slot guarded by `ProxyController::inner`.
 
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Instant, SystemTime};
 
 use proxy_core::rpc::{ProxySettingsResponse, SubscriptionListResponse};
 use proxy_core::state::{PersistedState, StoredSubscription};
@@ -8,7 +9,7 @@ use proxy_core::types::ProxyStatusResponse;
 use sideveil_protocol::sensor::{NetworkContextSnapshot, NetworkTransportKind};
 
 use super::error::{ControllerError, ControllerResult};
-use crate::mihomo_api::MihomoApiClient;
+use crate::mihomo_api::{MihomoApiClient, RawConnectionsResp};
 use crate::mihomo_proc::ManagedMihomo;
 use crate::routing::RoutingApplyConfig;
 
@@ -63,6 +64,23 @@ impl NetworkSwitchKey {
     }
 }
 
+/// Short-lived shared snapshot of Mihomo's `GET /connections` response.
+#[derive(Debug)]
+pub(super) struct CachedConnectionsSnapshot {
+    pub(super) generation: Option<u64>,
+    pub(super) fetched_at: Instant,
+    pub(super) raw: Arc<RawConnectionsResp>,
+}
+
+/// Cached `extract_group_order` result keyed by subscription ID and YAML file metadata.
+#[derive(Debug, Clone)]
+pub(super) struct CachedGroupOrder {
+    pub(super) sub_id: String,
+    pub(super) yaml_len: u64,
+    pub(super) yaml_mtime: Option<SystemTime>,
+    pub(super) order: Vec<String>,
+}
+
 /// Mutable in-memory runtime slot guarded by [`super::ProxyController::inner`].
 #[derive(Debug)]
 pub(super) struct RuntimeSlot {
@@ -76,6 +94,7 @@ pub(super) struct RuntimeSlot {
     pub(super) last_error: Option<String>,
     pub(super) last_network_key: Option<NetworkSwitchKey>,
     pub(super) last_traffic_sample: Option<(Instant, u64, u64)>,
+    pub(super) group_order_cache: Option<CachedGroupOrder>,
 }
 
 impl RuntimeSlot {
@@ -91,6 +110,7 @@ impl RuntimeSlot {
             last_error: None,
             last_network_key: None,
             last_traffic_sample: None,
+            group_order_cache: None,
         }
     }
 
