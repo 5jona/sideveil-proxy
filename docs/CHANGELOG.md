@@ -5,6 +5,23 @@ All notable changes to SideVeil Proxy (`sideveil.proxy`) are documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-11-27
+
+### Added
+
+- Converged on pure-TUN dual-stack routing with local `SO_PEERCRED` UDS RPC and split Drawer / KernelSU Manager WebUIs (`AppShell` bottom dock, `^0.3.1` `@gojona/*` packages).
+- Added 8-target connectivity matrix, direct vs. proxy egress IP comparison, bounded group delay probing, Mihomo self-update with TOCTOU-safe rollback, and non-destructive `scripts/verify-live.py`.
+
+### Changed
+
+- Upgraded module, Rust daemon, plugin manifest, and WebUI versions to `v0.3.0` (`versionCode=300`).
+- Optimized subscription YAML parsing (single-pass config and group order), `proxy-groups` memory allocation, and deferred node-list search filtering (`useDeferredValue`).
+
+### Fixed
+
+- Hardened DNS hijacking (Wi-Fi LAN DNS bypass, IPv6 link-local DNS rejection, `fwmark` mask narrowing, VPN exemption, `table 2022` cleanup) and authenticated local `SO_MARK` BypassRelay with 128-bit CSPRNG Basic auth.
+- Fixed Fake-IP leakage under empty allowlists, split-tunnel `redir-host` switching, `service.sh` disabled-mode rollback storms, `--now` `SIGKILL` races, and `nodesLive` desync on panel visibility changes.
+
 ## [0.2.0] - 2026-11-25
 
 ### Fixed
