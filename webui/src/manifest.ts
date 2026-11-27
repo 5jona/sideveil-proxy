@@ -18,7 +18,7 @@ export const PROXY_PLUGIN_MANIFEST: ProxyPluginManifestV1 = {
   minHostVersion: '0.1.0',
   id: PROXY_PLUGIN_ID,
   name: '代理控制',
-  version: '0.2.0',
+  version: '0.3.0',
   description: 'Android 透明代理、节点切换、分应用分流与连通性诊断侧边栏',
   icon: 'web/icon.svg',
   defaultEnabled: true,

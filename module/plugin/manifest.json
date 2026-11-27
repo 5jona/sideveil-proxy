@@ -4,7 +4,7 @@
   "minHostVersion": "0.1.0",
   "id": "sideveil.proxy",
   "name": "代理控制",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Android 透明代理、节点切换、分应用分流与连通性诊断侧边栏",
   "icon": "web/icon.svg",
   "defaultEnabled": true,
@@ -16,7 +16,12 @@
   },
   "entry": "web/index.html",
   "backend": "uds-native",
-  "capabilities": ["haptics", "toast", "clipboard", "network-context"],
+  "capabilities": [
+    "haptics",
+    "toast",
+    "clipboard",
+    "network-context"
+  ],
   "surface": {
     "backdrop": "native-glass",
     "presentation": "drawer",
