@@ -15,11 +15,11 @@ run = "bash scripts/build.sh"
 
 [tasks."contracts:gen"]
 description = "Regenerate Rust, TypeScript, and JSON Schema contract artifacts from contracts/proxy.contract.json"
-run = "webui/node_modules/.bin/pochita-contracts-gen generate contracts/proxy.contract.json"
+run = "webui/node_modules/.bin/gojona-contracts-gen generate contracts/proxy.contract.json"
 
 [tasks."contracts:check"]
 description = "Verify generated contract artifacts have no drift and all golden fixtures match JSON Schema"
-run = "webui/node_modules/.bin/pochita-contracts-gen check contracts/proxy.contract.json && webui/node_modules/.bin/pochita-contracts-gen validate-fixtures contracts/schemas/proxy.schema.json contracts/fixtures"
+run = "webui/node_modules/.bin/gojona-contracts-gen check contracts/proxy.contract.json && webui/node_modules/.bin/gojona-contracts-gen validate-fixtures contracts/schemas/proxy.schema.json contracts/fixtures"
 
 [tasks."daemon:check"]
 description = "Run cargo fmt check, clippy with warnings denied, and unit tests across daemon workspace"

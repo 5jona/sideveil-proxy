@@ -200,7 +200,7 @@ flowchart LR
     - `activity` (Test Center): `ConnectivityMatrixCard` (8-site matrix), `EgressIpCard` (direct vs. proxy IP), `DiagnosticsCard` (6-item checklist with quick fixes), `ConnectionsCard`
     - `subscriptions`: `SubscriptionsTab` (import URL/YAML, edit/rename, refresh, select, delete, auto-update cadence)
     - `settings`: `CoreUpdateCard` (Mihomo channel selector, check/download progress, rollback, restore bundled), `AdvancedProxyCard` (TUN stack, DNS mode, sniffer, QUIC, LAN, port, log level), `AppRoutingCard`, emergency network rollback.
-- **Quality Constraints**: Semantic CSS tokens only; Simplified Chinese (`zh-CN`) user-facing copy; `aria-label` on interactive controls; zero direct `window.__POCHITA_HOST__` / `window.ksu` / `window.postMessage` access; `<= 300` lines per authored source/test file (`400` hard limit checked by `webui/test/standards.test.mjs`).
+- **Quality Constraints**: Semantic CSS tokens only; Simplified Chinese (`zh-CN`) user-facing copy; `aria-label` on interactive controls; zero direct `window.__GOJONA_HOST__` / `window.__POCHITA_HOST__` / `window.ksu` / `window.postMessage` access; `<= 300` lines per authored source/test file (`400` hard limit checked by `webui/test/standards.test.mjs`).
 
 ## 7. Verification & Hot-Reload Workflows
 
