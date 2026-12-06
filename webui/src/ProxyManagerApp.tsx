@@ -97,7 +97,7 @@ function ProxyManagerWorkbench() {
     window.scrollTo({ top: 0, behavior: 'instant' });
     document.documentElement.scrollTop = 0;
     document.body.scrollTop = 0;
-    const shellBody = document.querySelector<HTMLElement>('[data-pochita="app-shell-body"]');
+    const shellBody = document.querySelector<HTMLElement>('[data-gk="app-shell-body"]');
     if (shellBody) shellBody.scrollTop = 0;
   }, [ctrl.activeTab]);
 
@@ -178,7 +178,7 @@ export function ProxyManagerApp() {
 
   return (
     <ThemeProvider
-      defaultTheme="coloros-glass"
+      defaultTheme="frosted-glass"
       defaultColorMode="system"
       defaultSurfaceMode="standalone"
       syncEnabled={true}

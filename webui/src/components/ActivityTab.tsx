@@ -153,7 +153,7 @@ export function ActivityTab({
         </div>
       </Card>
 
-      <div className="pochita-adaptive-grid">
+      <div className="gk-adaptive-grid">
         <ConnectivityMatrixCard
           connectivity={connectivity}
           testing={testingConnectivity || runningFullTest}

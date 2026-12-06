@@ -192,10 +192,10 @@ flowchart LR
     - `host`: uses `SideVeilPluginProvider` origin-checked native bridge (`resolvePluginOrigin(PROXY_PLUGIN_MANIFEST.id)`), with zero mock fallback.
     - `mock` / `browser`: attaches `createMockProxyHandlers()` covering all 30 RPC methods for local Vite preview.
 - **Surface 1 — SideVeil Drawer (`ProxyPluginApp.tsx` -> `out/stage/plugin/web/`)**:
-  - `ThemeProvider` (`coloros-glass`, `native-glass`, `344dp`) with `useSyncedTheme()`.
+  - `ThemeProvider` (`frosted-glass`, `native-glass`, `344dp`) with `useSyncedTheme()`.
   - Focuses strictly on fast overlay actions: `StatusBarCard` (master toggle, live speed, proxy mode, foreground app split-tunnel toggle, connection flush) + `NodesTab` (group selector, delay sort, node switching, delay test) + footer hint directing heavy workflows to KernelSU Manager.
 - **Surface 2 — KernelSU Manager (`ProxyManagerApp.tsx` -> `out/stage/webroot/`)**:
-  - `ThemeProvider` (`coloros-glass`, `standalone`, `max-w-2xl`) with offline daemon `StatusBanner` (one-tap detached `nohup /system/bin/sh .../service.sh --now >/dev/null 2>&1 </dev/null &` + readiness poll) and 4-tab `ManagerBottomNav`:
+  - `ThemeProvider` (`frosted-glass`, `standalone`, `max-w-2xl`) with offline daemon `StatusBanner` (one-tap detached `nohup /system/bin/sh .../service.sh --now >/dev/null 2>&1 </dev/null &` + readiness poll) and 4-tab `ManagerBottomNav`:
     - `nodes`: `StatusBarCard` + `NodesTab`
     - `activity` (Test Center): `ConnectivityMatrixCard` (8-site matrix), `EgressIpCard` (direct vs. proxy IP), `DiagnosticsCard` (6-item checklist with quick fixes), `ConnectionsCard`
     - `subscriptions`: `SubscriptionsTab` (import URL/YAML, edit/rename, refresh, select, delete, auto-update cadence)

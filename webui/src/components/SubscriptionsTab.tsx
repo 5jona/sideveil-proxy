@@ -76,7 +76,7 @@ export function SubscriptionsTab({
           description="点击上方「新增」导入 Clash YAML 订阅链接或 Base64 节点列表。"
         />
       ) : (
-        <ul className="pochita-adaptive-grid" aria-label="订阅配置列表">
+        <ul className="gk-adaptive-grid" aria-label="订阅配置列表">
           {subscriptions.map((sub) => (
             <SubscriptionCard
               key={sub.id}

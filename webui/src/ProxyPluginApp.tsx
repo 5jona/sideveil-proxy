@@ -132,7 +132,7 @@ export function ProxyPluginApp() {
 
   return (
     <ThemeProvider
-      defaultTheme="coloros-glass"
+      defaultTheme="frosted-glass"
       defaultColorMode="system"
       defaultSurfaceMode="native-glass"
       syncEnabled={false}

@@ -2,7 +2,7 @@
 
 Applies to `webui/` and both compiled WebUI outputs (`out/stage/plugin/web/` and `out/stage/webroot/`).
 
-- **Dual-Surface Stack & Build**: Author all UI as React 19 + TypeScript + Tailwind CSS v4 modules using `@gojona/ui`, `@gojona/bridge`, `@gojona/sideveil-sdk`, and `createPochitaViteConfig`. Never hand-code standalone inline HTML/CSS/JS bundles.
+- **Dual-Surface Stack & Build**: Author all UI as React 19 + TypeScript + Tailwind CSS v4 modules using `@gojona/ui`, `@gojona/bridge`, `@gojona/sideveil-sdk`, and `createViteConfig`. Never hand-code standalone inline HTML/CSS/JS bundles.
   - **SideVeil Drawer (`out/stage/plugin/web/`, `vite.config.mjs`)**: `ProxyPluginApp.tsx` using `surface: 'native-glass'` (`344dp`) for fast quick controls (master switch, live speed, proxy mode, foreground app split-tunnel toggle, and strategy group / node quick switching).
   - **KernelSU Manager WebUI (`out/stage/webroot/`, `vite.webroot.config.mjs`)**: `ProxyManagerApp.tsx` using `surface: 'standalone'` with 4-tab bottom navigation (`nodes`, `activity` [Test Center: connectivity matrix, egress IP, diagnostics, connections], `subscriptions`, `settings` [Mihomo core updater, TUN/DNS/QUIC settings, per-app routing, emergency network rollback]).
 - **Bridge Abstraction & Zero-Mock Real-Device Invariant**:

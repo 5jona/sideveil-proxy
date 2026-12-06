@@ -137,7 +137,7 @@ export function AdvancedProxyCard({
         />
       </div>
 
-      <div className="pochita-divider" />
+      <div className="gk-divider" />
 
       {ADVANCED_TOGGLES.map((item) => (
         <SettingRow
@@ -156,7 +156,7 @@ export function AdvancedProxyCard({
         />
       ))}
 
-      <div className="pochita-divider" />
+      <div className="gk-divider" />
 
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">

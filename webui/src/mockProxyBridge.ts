@@ -254,7 +254,7 @@ export function createMockProxyHandlers(): MockProxyHandlers {
 
   const onMockRpc: MockRpcHandler = (method, params) => {
     if (method === 'config.get') {
-      return { panel: { themeId: 'coloros-glass', colorMode: 'system' } };
+      return { panel: { themeId: 'frosted-glass', colorMode: 'system' } };
     }
     if (method === 'haptics.trigger') return { ok: true };
     if (method === 'clipboard.get') return { text: mockClipboardText };

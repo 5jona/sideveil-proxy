@@ -153,8 +153,8 @@ test('compiled drawer and webroot index.html bundles include color-scheme and th
     const html = fs.readFileSync(htmlPath, 'utf8');
     assert.match(html, /color-scheme/i, `${htmlPath} missing color-scheme declaration`);
     assert.ok(
-      html.includes('pochita:color-scheme'),
-      `${htmlPath} missing pochita:color-scheme bootstrap`,
+      html.includes('gojona:color-scheme'),
+      `${htmlPath} missing gojona:color-scheme bootstrap`,
     );
   }
 });

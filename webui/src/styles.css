@@ -16,7 +16,7 @@
 }
 
 /* Keep KernelSU Manager sticky header sleek and single-row on narrow phone viewports (~360dp). */
-.proxy-manager-shell .pochita-shell-header {
+.proxy-manager-shell .gk-shell-header {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;

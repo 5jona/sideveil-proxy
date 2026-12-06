@@ -37,7 +37,7 @@ test('createMockProxyHandlers end-to-end RPC workflow', () => {
 
   const hostConfig = onMockRpc('config.get');
   assert.deepEqual(hostConfig, {
-    panel: { themeId: 'coloros-glass', colorMode: 'system' },
+    panel: { themeId: 'frosted-glass', colorMode: 'system' },
   });
 
   const initialStatus = onMockPluginInvoke(RPC_METHODS.PROXY_GET_STATUS);
