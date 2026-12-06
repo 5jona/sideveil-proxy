@@ -19,7 +19,7 @@ See `docs/ARCHITECTURE.md` for the full system navigation map, process topology,
 - **Version & Deploy Parity**: Keep `module/module.prop` (`versionCode = MAJOR*10000 + MINOR*100 + PATCH`), `daemon/Cargo.toml`, `webui/package.json`, `webui/src/manifest.ts`, and `module/plugin/manifest.json` aligned (enforced by `webui/test/contracts.test.mjs`). Keep `scripts/reload.sh` full mode syncing `module/module.prop` and both `plugin/web/` + `webroot/`.
 - **Language Policy**: Use objective English for all code, scripts, configurations, comments, commit messages, and engineering documentation. Use Simplified Chinese (`zh-CN`) strictly for user-facing UI labels, descriptions, and error prompts.
 - **Privacy & Security Red Line**: Never commit or log real device serial numbers, hardware IDs, private IPs, personal paths, or real proxy/subscription URLs. Always use synthetic/mock data in examples, tests, and documentation.
-- **Commit Messages**: Use Conventional Commits (`<type>(<scope>): <imperative summary>`, `<= 72` chars); include 2–5 concise bullets for multi-file or architectural commits.
+- **Commit Messages**: Use Conventional Commits (`<type>(<scope>): <imperative summary>`, `<= 72` chars); include 2–5 concise bullets for multi-file or architectural commits. Format via a single heredoc or `git commit -F -` with one blank line after the subject and single-line `- ` bullets without blank lines between bullets or multiple `-m` flags.
 
 ## Verification & Build Commands
 - Full quality checks: `mise run check` (`version:check`, `contracts:check`, `daemon:check`, and `webui:check`).
