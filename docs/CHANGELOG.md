@@ -5,6 +5,13 @@ All notable changes to SideVeil Proxy (`sideveil.proxy`) are documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-07
+
+### Changed
+
+- Aligned frosted-glass theme and kit CSS classes, migrated contract codegen to `gojona-contracts-gen`, and upgraded `@gojona/*` dependencies.
+- Bumped SideVeil Proxy module, Rust daemon, plugin manifest, and WebUI versions to `v0.3.1` (`versionCode=301`).
+
 ## [0.3.0] - 2026-11-27
 
 ### Added
